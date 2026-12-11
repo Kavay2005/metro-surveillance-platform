@@ -1,0 +1,530 @@
+import React, { useState } from "react";
+
+import { useGetZonesQuery, useUpdateZoneThresholdsMutation } from "../api/zoneApi";
+import { useGetCamerasQuery } from "../api/cameraApi";
+import {
+  useStartStreamMutation,
+  useGetLiveTelemetryQuery,
+} from "../api/streamApi";
+
+import { StatusPill } from "../components/StatusPill";
+import { CustomButton } from "../components/CustomButton";
+import { CustomIcon } from "../components/CustomIcon";
+import { Zone } from "../types/zone";
+import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
+import { selectZone, closeZoneDrawer } from "../slices/zoneSlice";
+
+export default function Zones() {
+  const dispatch = useAppDispatch();
+  const { data: zones = [], isLoading: isZonesLoading } = useGetZonesQuery(undefined);
+  const { data: cameras = [] } = useGetCamerasQuery(undefined);
+  const selectedZoneId = useAppSelector((state) => state.zone.selectedZoneId);
+  const selectedZone = zones.find((z) => z.id === selectedZoneId) || null;
+
+  // Active stream state (auto-connected directly to backend pipeline)
+  const [activeCameraId, setActiveCameraId] = useState<number>(1);
+  const [sessionTimestamp, setSessionTimestamp] = useState<number>(Date.now());
+  const [streamError, setStreamError] = useState<boolean>(false);
+  const [cameraUrlInput, setCameraUrlInput] = useState<string>("http://192.0.0.4:8080/video");
+  const [streamFeedback, setStreamFeedback] = useState<string | null>(null);
+  const [startStream, { isLoading: isStartingStream }] = useStartStreamMutation();
+
+  // 5-Second Real-Time Polling Queries
+  const { data: telemetry, refetch: refetchTelemetry } = useGetLiveTelemetryQuery(activeCameraId, {
+    pollingInterval: 5000,
+  });
+
+
+  // Zone threshold editor state
+  const [editWarning, setEditWarning] = useState<number>(0);
+  const [editCritical, setEditCritical] = useState<number>(0);
+  const [editCapacity, setEditCapacity] = useState<number>(0);
+
+  React.useEffect(() => {
+    if (selectedZone) {
+      setEditWarning(selectedZone.warning_threshold);
+      setEditCritical(selectedZone.critical_threshold);
+      setEditCapacity(selectedZone.capacity);
+    }
+  }, [selectedZone]);
+
+  const [updateThresholds, { isLoading: isSaving }] = useUpdateZoneThresholdsMutation();
+
+  const handleSelectZone = (zone: Zone) => {
+    dispatch(selectZone(zone.id));
+    setEditWarning(zone.warning_threshold);
+    setEditCritical(zone.critical_threshold);
+    setEditCapacity(zone.capacity);
+  };
+
+  const handleSaveThresholds = async () => {
+    if (!selectedZone) return;
+    try {
+      await updateThresholds({
+        zoneId: selectedZone.id,
+        data: {
+          warning_threshold: Number(editWarning),
+          critical_threshold: Number(editCritical),
+          capacity: Number(editCapacity),
+        },
+      }).unwrap();
+      dispatch(closeZoneDrawer());
+    } catch (err) {
+      console.error("Failed to update thresholds:", err);
+    }
+  };
+
+  React.useEffect(() => {
+    const currentCam = cameras.find((c) => c.id === activeCameraId);
+    if (currentCam && currentCam.camera_url) {
+      setCameraUrlInput(currentCam.camera_url);
+    }
+  }, [activeCameraId, cameras]);
+
+  const handleConnectStreamUrl = async (overrideUrl?: string) => {
+    const targetUrl = (overrideUrl !== undefined ? overrideUrl : cameraUrlInput).trim();
+    if (!targetUrl) return;
+    try {
+      setStreamFeedback("Connecting...");
+      await startStream({ cameraId: activeCameraId, cameraUrl: targetUrl }).unwrap();
+      setStreamError(false);
+      setSessionTimestamp(Date.now());
+      setStreamFeedback("Connected!");
+      refetchTelemetry();
+      setTimeout(() => setStreamFeedback(null), 3000);
+    } catch (err: any) {
+      setStreamFeedback("Failed to connect");
+      setTimeout(() => setStreamFeedback(null), 3500);
+    }
+  };
+
+  const handleReconnect = () => {
+    setStreamError(false);
+    setSessionTimestamp(Date.now());
+    refetchTelemetry();
+  };
+
+
+  const activeTracks = telemetry?.tracks || [];
+  const fallCountInTracks = activeTracks.filter((t: any) => t.status === "FALL").length;
+
+  return (
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold font-display text-white tracking-tight">
+            Live Stream & Computer Vision Pipeline
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-400 font-mono">Active Feed:</span>
+            <select
+              value={activeCameraId}
+              onChange={(e) => {
+                setActiveCameraId(Number(e.target.value));
+                setSessionTimestamp(Date.now());
+              }}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 border border-white/10 text-white text-xs font-mono focus:border-blue-500"
+            >
+              {cameras.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} (ID: #{c.id})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-400 font-mono">Sync Interval:</span>
+            <span className="px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 text-xs font-mono font-bold border border-blue-500/30">
+              5000ms
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Critical Fall Alert Banner if Active Fall Detected */}
+      {fallCountInTracks > 0 && (
+        <div className="rounded-2xl bg-red-950/80 border border-red-500/50 p-4 flex items-center justify-between gap-4 animate-pulse shadow-[0_0_25px_rgba(239,68,68,0.4)]">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-red-600/30 text-red-400 border border-red-500">
+              <CustomIcon name="alert_triangle" size={24} />
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-white uppercase tracking-wider font-display">
+                Emergency Fall Event Active ({fallCountInTracks} Confirmed)
+              </h4>
+              <p className="text-xs text-red-200">
+                Track ID confirmed in FALL state. Database event recorded & dispatch alerted.
+              </p>
+            </div>
+          </div>
+          <span className="px-3 py-1 rounded bg-red-600 text-white font-mono text-xs font-bold">
+            CRITICAL
+          </span>
+        </div>
+      )}
+
+      {/* 2. Live Video Feed & Active Telemetry Telemetry Matrix */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left 8 Cols: Annotated Live MJPEG Video Stream */}
+        <div className="lg:col-span-8 rounded-2xl bg-[#14171A] border border-[#262A2E] p-4 sm:p-5 flex flex-col justify-between shadow-xl">
+          <div className="flex items-center justify-between mb-3 border-b border-white/10 pb-3">
+            <div className="flex items-center gap-2.5">
+              <span className={`w-2.5 h-2.5 rounded-full ${!streamError ? "bg-emerald-400 animate-ping" : "bg-amber-500"}`} />
+              <h3 className="text-sm sm:text-base font-bold text-white font-display">
+                Vision Overlay Feed (MJPEG Stream)
+              </h3>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-mono text-slate-400">
+                Camera #{activeCameraId} • {!streamError ? "LIVE INFERENCE" : "STANDBY / RECONNECTING"}
+              </span>
+              {streamError && (
+                <CustomButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleReconnect}
+                  icon="refresh"
+                >
+                  Retry
+                </CustomButton>
+              )}
+            </div>
+          </div>
+
+          {/* Stream Source URL & Camera Controller Bar */}
+          <div className="mb-3 p-2.5 rounded-lg bg-[#0D0F11] border border-[#262A2E] flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+              <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap">
+                SOURCE URL:
+              </span>
+              <input
+                type="text"
+                value={cameraUrlInput}
+                onChange={(e) => setCameraUrlInput(e.target.value)}
+                placeholder="http://192.0.0.4:8080/video or 0"
+                className="flex-1 px-2.5 py-1 text-xs font-mono bg-[#14171A] border border-[#262A2E] text-slate-200 rounded focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCameraUrlInput("http://192.0.0.4:8080/video");
+                  handleConnectStreamUrl("http://192.0.0.4:8080/video");
+                }}
+                className="px-2 py-1 text-[11px] font-mono rounded bg-blue-600/20 text-blue-400 border border-blue-500/30 hover:bg-blue-600/30 transition-colors"
+                title="Connect Phone IP Camera (192.0.0.4:8080)"
+              >
+                192.0.0.4:8080
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCameraUrlInput("http://192.168.1.7:8080/video");
+                  handleConnectStreamUrl("http://192.168.1.7:8080/video");
+                }}
+                className="px-2 py-1 text-[11px] font-mono rounded bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition-colors"
+                title="Connect Phone IP Camera (192.168.1.7:8080)"
+              >
+                192.168.1.7:8080
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCameraUrlInput("0");
+                  handleConnectStreamUrl("0");
+                }}
+                className="px-2 py-1 text-[11px] font-mono rounded bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition-colors"
+                title="Connect PC Local Webcam (0)"
+              >
+                Webcam (0)
+              </button>
+              <CustomButton
+                variant="primary"
+                size="sm"
+                onClick={() => handleConnectStreamUrl()}
+                disabled={isStartingStream}
+              >
+                {isStartingStream ? "Connecting..." : "Connect Feed"}
+              </CustomButton>
+              {streamFeedback && (
+                <span className="text-[11px] font-mono text-emerald-400">
+                  {streamFeedback}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Video Player Box */}
+          <div className="w-full aspect-video rounded-xl bg-black border border-white/10 relative overflow-hidden flex items-center justify-center">
+            <img
+              src={`/api/v1/streams/${activeCameraId}/feed?t=${sessionTimestamp}`}
+              alt="Live AI Annotated Camera Stream"
+              className={`w-full h-full object-contain ${streamError ? "hidden" : "block"}`}
+              onLoad={() => setStreamError(false)}
+              onError={() => {
+                setStreamError(true);
+              }}
+            />
+
+            {streamError && (
+              <div className="text-center p-6 text-slate-400 max-w-md">
+                <CustomIcon name="video" size={44} className="mx-auto mb-3 text-slate-500" />
+                <p className="text-sm font-semibold text-slate-200">
+                  Awaiting Backend Vision Stream (Camera #{activeCameraId})
+                </p>
+                <p className="text-xs text-slate-400 mt-1 mb-4">
+                  The feed is managed by the FastAPI backend pipeline. Ensure the backend server is running and your camera source (local webcam or localhost/IP) is accessible.
+                </p>
+                <CustomButton
+                  variant="primary"
+                  size="sm"
+                  onClick={handleReconnect}
+                  icon="refresh"
+                >
+                  Reconnect Feed
+                </CustomButton>
+              </div>
+            )}
+
+            {/* In-feed HUD Overlay */}
+            {!streamError && (
+              <div className="absolute top-3 right-3 px-2.5 py-1 rounded bg-black/70 border border-white/10 text-[11px] font-mono text-emerald-400">
+                NEURAL VISION PIPELINE ACTIVE
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right 4 Cols: Live Snapshot & Fall Tracks Table */}
+        <div className="lg:col-span-4 space-y-5">
+          {/* Real-time Density Gauge */}
+          <div className="rounded-2xl bg-[#14171A] border border-[#262A2E] p-5 shadow-xl space-y-4">
+            <h3 className="text-sm font-bold text-white uppercase tracking-wider font-display border-b border-white/10 pb-2">
+              Crowd Density Telemetry
+            </h3>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="p-2.5 rounded-xl bg-slate-900 border border-white/5">
+                <span className="text-[10px] uppercase font-mono text-slate-400">Persons</span>
+                <p className="text-xl font-bold font-mono text-white mt-0.5">
+                  {telemetry?.crowd?.person_count ?? 0}
+                </p>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-900 border border-white/5">
+                <span className="text-[10px] uppercase font-mono text-slate-400">Heads</span>
+                <p className="text-xl font-bold font-mono text-emerald-400 mt-0.5">
+                  {telemetry?.crowd?.head_count ?? 0}
+                </p>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-900 border border-white/5">
+                <span className="text-[10px] uppercase font-mono text-slate-400">Density</span>
+                <p className="text-xl font-bold font-mono text-blue-400 mt-0.5">
+                  {telemetry?.crowd?.density_value?.toFixed(2) ?? "0.00"}
+                  <span className="text-[10px] font-normal text-slate-400">/m²</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs pt-1">
+              <span className="text-slate-400">Density Classification:</span>
+              <StatusPill
+                status={
+                  telemetry?.crowd?.density_level?.toLowerCase() === "critical"
+                    ? "critical"
+                    : telemetry?.crowd?.density_level?.toLowerCase() === "high"
+                    ? "warning"
+                    : "normal"
+                }
+                label={telemetry?.crowd?.density_level ?? "LOW"}
+              />
+            </div>
+          </div>
+
+          {/* Active Tracks List (fall_tracks) */}
+          <div className="rounded-2xl bg-[#14171A] border border-[#262A2E] p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+              <h3 className="text-sm font-bold text-white uppercase tracking-wider font-display">
+                Active Track IDs
+              </h3>
+              <span className="text-[11px] font-mono text-slate-400">
+                {activeTracks.length} In View
+              </span>
+            </div>
+
+            <div className="overflow-y-auto max-h-56 divide-y divide-white/5 text-xs font-mono">
+              {activeTracks.length === 0 ? (
+                <div className="py-6 text-center text-slate-500 text-xs">
+                  No active tracks detected in frame
+                </div>
+              ) : (
+                activeTracks.map((track: any) => {
+                  const isFall = track.status === "FALL";
+                  return (
+                    <div
+                      key={track.track_id}
+                      className="py-2.5 flex items-center justify-between"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-slate-400 font-bold">ID #{track.track_id}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            isFall
+                              ? "bg-red-500/20 text-red-400 border border-red-500/30"
+                              : "bg-blue-500/20 text-blue-400 border border-blue-500/30"
+                          }`}
+                        >
+                          {track.status}
+                        </span>
+                      </div>
+                      <span className="text-slate-400 text-[11px]">
+                        {(track.confidence * 100).toFixed(0)}%
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <p className="text-[10px] text-slate-500 font-sans border-t border-white/5 pt-2">
+              Note: <code>fall_tracks</code> automatically resets when the stream ends.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Station Spatial Overview & Zone Threshold Configuration */}
+      <div className="rounded-2xl bg-[#14171A] border border-[#262A2E] p-5 sm:p-6 shadow-xl">
+        <h3 className="text-base sm:text-lg font-bold text-white tracking-tight font-display mb-3">
+          Station Spatial Overview
+        </h3>
+        <p className="text-xs text-slate-400 mb-6">Click any platform zone to inspect and adjust safety thresholds.</p>
+
+        {/* Blueprint Layout */}
+        <div className="w-full h-64 sm:h-80 rounded-2xl bg-slate-950/80 border border-white/10 relative p-4 flex flex-col justify-between overflow-hidden">
+          <div className="absolute top-1/2 left-0 right-0 -translate-y-1/2 h-16 border-y-2 border-dashed border-slate-700/60 pointer-events-none flex items-center justify-center">
+            <span className="text-[11px] font-mono text-slate-600 tracking-widest uppercase">
+              ◄ Track 1 (Northbound) • Track 2 (Southbound) ►
+            </span>
+          </div>
+
+          <div className="relative z-10 flex flex-wrap gap-4">
+            {zones.slice(0, 3).map((z) => (
+              <div
+                key={z.id}
+                onClick={() => handleSelectZone(z)}
+                className={`p-3.5 rounded-xl border backdrop-blur-md cursor-pointer transition-all flex-1 min-w-[140px] ${
+                  selectedZone?.id === z.id
+                    ? "border-blue-500 bg-blue-600/20 shadow-[0_0_20px_rgba(59,130,246,0.3)]"
+                    : "border-white/10 bg-slate-900/80 hover:border-white/30"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">{z.name}</span>
+                  <StatusPill status={z.density_level} />
+                </div>
+                <div className="mt-2 text-xs text-slate-400 font-mono">
+                  {z.current_occupancy} / {z.capacity} commuters
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="relative z-10 flex flex-wrap gap-4">
+            {zones.slice(3).map((z) => (
+              <div
+                key={z.id}
+                onClick={() => handleSelectZone(z)}
+                className={`p-3.5 rounded-xl border backdrop-blur-md cursor-pointer transition-all flex-1 min-w-[140px] ${
+                  selectedZone?.id === z.id
+                    ? "border-blue-500 bg-blue-600/20 shadow-[0_0_20px_rgba(59,130,246,0.3)]"
+                    : "border-white/10 bg-slate-900/80 hover:border-white/30"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">{z.name}</span>
+                  <StatusPill status={z.density_level} />
+                </div>
+                <div className="mt-2 text-xs text-slate-400 font-mono">
+                  {z.current_occupancy} / {z.capacity} commuters
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Threshold Editor Modal / Drawer */}
+      {selectedZone && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md rounded-2xl bg-[#0F172A] border border-white/20 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white">{selectedZone.name}</h3>
+                <p className="text-xs text-slate-400">Adjust Occupancy Limits</p>
+              </div>
+              <button
+                onClick={() => dispatch(closeZoneDrawer())}
+                className="p-1 rounded text-slate-400 hover:text-white"
+              >
+                <CustomIcon name="close" size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 text-xs">
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Max Safe Capacity:</label>
+                <input
+                  type="number"
+                  value={editCapacity}
+                  onChange={(e) => setEditCapacity(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-white font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-amber-400 font-semibold mb-1">Warning Threshold (Commuters):</label>
+                <input
+                  type="number"
+                  value={editWarning}
+                  onChange={(e) => setEditWarning(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-white font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-red-400 font-semibold mb-1">Critical Threshold (Commuters):</label>
+                <input
+                  type="number"
+                  value={editCritical}
+                  onChange={(e) => setEditCritical(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-white font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/10 flex justify-end gap-2">
+              <CustomButton variant="outline" size="sm" onClick={() => dispatch(closeZoneDrawer())}>
+                Cancel
+              </CustomButton>
+              <CustomButton
+                variant="primary"
+                size="sm"
+                loading={isSaving}
+                onClick={handleSaveThresholds}
+              >
+                Save Changes
+              </CustomButton>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

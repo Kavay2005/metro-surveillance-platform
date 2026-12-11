@@ -1,0 +1,2 @@
+# Drop custom trained crowd model weights here (e.g. crowd_yolov8n.pt).
+# Fallback to yolov8n.pt if not provided.

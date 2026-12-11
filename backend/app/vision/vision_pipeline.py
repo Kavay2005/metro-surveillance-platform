@@ -1,0 +1,586 @@
+import os
+import time
+import asyncio
+import math
+import cv2
+import threading
+import logging
+from typing import Optional, Dict, List, Tuple, Any
+from datetime import datetime, timezone
+from ultralytics import YOLO
+
+from app.core.config import settings
+from app.core.database import get_db_connection
+from app.repositories.telemetry_repository import TelemetryRepository
+from app.repositories.alert_repository import AlertRepository
+from app.vision.fall_detector import FallDetector
+from app.vision.crowd_counter import CrowdCounter
+from app.vision.camera_motion_compensator import CameraMotionCompensator
+
+logger = logging.getLogger("metro_platform.vision_pipeline")
+
+def compute_iou(box1: Tuple[float, float, float, float], box2: Tuple[float, float, float, float]) -> float:
+    """Computes Intersection over Union between two bounding boxes (x1, y1, x2, y2)."""
+    x1 = max(box1[0], box2[0])
+    y1 = max(box1[1], box2[1])
+    x2 = min(box1[2], box2[2])
+    y2 = min(box1[3], box2[3])
+
+    inter_w = max(0.0, x2 - x1)
+    inter_h = max(0.0, y2 - y1)
+    inter_area = inter_w * inter_h
+
+    area1 = max(1.0, (box1[2] - box1[0]) * (box1[3] - box1[1]))
+    area2 = max(1.0, (box2[2] - box2[0]) * (box2[3] - box2[1]))
+    union_area = area1 + area2 - inter_area
+    return inter_area / max(1.0, union_area)
+
+class VisionPipeline:
+    def __init__(self, camera_id: int, camera_url: str, zone_id: int = 1, area_sq_meters: float = 50.0):
+        self.camera_id = camera_id
+        self.camera_url = camera_url
+        self.zone_id = zone_id
+        self.area_sq_meters = area_sq_meters
+
+        self.fall_detector = FallDetector(
+            aspect_ratio_threshold=settings.ml_fall_aspect_ratio_threshold,
+            min_consecutive_frames=settings.FALL_CONFIRMATION_FRAMES
+        )
+        self.crowd_counter = CrowdCounter(default_area_sq_meters=area_sq_meters)
+        self.camera_motion_compensator = CameraMotionCompensator()
+
+        # State flags
+        self.is_running = False
+        self.latest_frame: Optional[Any] = None
+        self.latest_annotated_frame: Optional[bytes] = None
+        self._frame_lock = threading.Lock()
+        self._capture_thread: Optional[threading.Thread] = None
+        self._inference_thread: Optional[threading.Thread] = None
+
+        # Telemetry metrics
+        self.person_count = 0
+        self.head_count = 0
+        self.density_value = 0.0
+        self.density_level = "LOW"
+        self.fall_count = 0
+        self.alerts_sent_total = 0
+        self.fps = 0.0
+        self.latest_evaluations: List[Dict[str, Any]] = []
+        self.latest_head_boxes: List[List[float]] = []
+
+        # Sync timer
+        self.last_sync_time = 0.0
+        self.sync_interval = settings.ml_db_sync_interval_seconds
+
+        # Models
+        self._init_models()
+
+    def _resolve_model_path(self, configured_path: str, fallback_name: str) -> str:
+        """Resolves local model weights or falls back to Ultralytics standard model."""
+        base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        abs_path = os.path.join(base_dir, configured_path)
+        if os.path.exists(abs_path) and os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0:
+            logger.info("Loaded custom model weights: %s", abs_path)
+            return abs_path
+        # Also check alternative names in the weights directory
+        parent_dir = os.path.dirname(abs_path)
+        if os.path.exists(parent_dir):
+            for candidate in os.listdir(parent_dir):
+                if candidate.lower().endswith(".pt"):
+                    candidate_full = os.path.join(parent_dir, candidate)
+                    if os.path.getsize(candidate_full) > 0:
+                        logger.info("Loaded alternate custom model weights: %s", candidate_full)
+                        return candidate_full
+        logger.info("Custom weights %s not found. Initializing with default %s", configured_path, fallback_name)
+        return fallback_name
+
+    def _init_models(self):
+        crowd_weights = self._resolve_model_path(settings.ml_crowd_model_path, "yolov8n.pt")
+        fall_weights = self._resolve_model_path(settings.ml_fall_model_path, "yolov8n-pose.pt")
+
+        logger.info("Initializing YOLO Crowd Model (%s)...", crowd_weights)
+        self.crowd_model = YOLO(crowd_weights)
+        self.person_model = YOLO("yolov8n.pt")
+
+        logger.info("Initializing YOLO Pose Model (%s)...", fall_weights)
+        self.pose_model = YOLO(fall_weights)
+
+        # Resolve tracker path
+        base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        abs_tracker = os.path.join(base_dir, settings.ml_tracker_config_path)
+        self.tracker_config = abs_tracker if os.path.exists(abs_tracker) else "bytetrack.yaml"
+
+    def start(self):
+        if self.is_running:
+            return
+        self.is_running = True
+
+        # Start background frame grabber thread (Zero-Lag)
+        self._capture_thread = threading.Thread(target=self._grab_frames_loop, daemon=True)
+        self._capture_thread.start()
+
+        # Start background inference loop
+        self._inference_thread = threading.Thread(target=self._inference_loop, daemon=True)
+        self._inference_thread.start()
+        logger.info("VisionPipeline started for camera %s (url: %s)", self.camera_id, self.camera_url)
+
+    def stop(self):
+        self.is_running = False
+        if self._capture_thread and self._capture_thread.is_alive():
+            self._capture_thread.join(timeout=2.0)
+        if self._inference_thread and self._inference_thread.is_alive():
+            self._inference_thread.join(timeout=2.0)
+
+        # Clear ephemeral active tracks from database
+        try:
+            with get_db_connection() as conn:
+                repo = TelemetryRepository(conn.cursor())
+                repo.clear_fall_tracks_by_camera(self.camera_id)
+                # Update camera streaming state
+                cur = conn.cursor()
+                cur.execute("UPDATE cameras SET is_streaming = 0 WHERE id = ?", (self.camera_id,))
+        except Exception as e:
+            logger.error("Error cleaning fall tracks on stop: %s", e)
+
+        self.fall_detector.reset_all()
+        logger.info("VisionPipeline stopped for camera %s", self.camera_id)
+
+    def _get_candidate_sources(self) -> List[Any]:
+        raw = str(self.camera_url).strip()
+        if raw.isdigit():
+            return [int(raw)]
+        if raw.startswith("http://") or raw.startswith("https://"):
+            clean = raw.rstrip("/")
+            if clean.endswith("/video"):
+                base = clean[:-6]
+                return [clean, f"{base}/videofeed", f"{base}/mjpeg", base]
+            elif clean.endswith("/videofeed"):
+                base = clean[:-10]
+                return [clean, f"{base}/video", base]
+            elif any(clean.endswith(ext) for ext in ["/mjpeg", ".mjpg", ".mp4", "/shot.jpg"]):
+                return [clean]
+            else:
+                return [f"{clean}/video", f"{clean}/videofeed", clean]
+        return [raw]
+
+    def _grab_frames_loop(self):
+        """Continuously grabs only the latest frame from the video source, preventing OpenCV buffer lag."""
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "timeout;2000000|stimeout;2000000"
+        candidates = self._get_candidate_sources()
+        cap = None
+        current_candidate_idx = 0
+        consecutive_read_failures = 0
+
+        while self.is_running:
+            if cap is None or not cap.isOpened():
+                source = candidates[current_candidate_idx % len(candidates)]
+                logger.info("Camera #%s connecting to video source: %s", self.camera_id, source)
+                try:
+                    cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG if str(source).startswith("http") else cv2.CAP_ANY)
+                    try:
+                        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                        cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 2500)
+                        cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 2500)
+                    except Exception:
+                        pass
+                except Exception as e:
+                    logger.warning("Error opening camera source %s: %s", source, e)
+                    cap = None
+                    time.sleep(1.0)
+                    current_candidate_idx += 1
+                    continue
+
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                consecutive_read_failures += 1
+                # If stream fails repeatedly (~2 seconds without frame), release and retry / cycle candidate
+                if consecutive_read_failures >= 20:
+                    logger.warning(
+                        "Camera #%s read failed repeatedly on %s, attempting reconnect...",
+                        self.camera_id,
+                        candidates[current_candidate_idx % len(candidates)]
+                    )
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    cap = None
+                    consecutive_read_failures = 0
+                    current_candidate_idx += 1
+                    time.sleep(1.0)
+                else:
+                    time.sleep(0.1)
+                continue
+
+            consecutive_read_failures = 0
+            with self._frame_lock:
+                self.latest_frame = frame
+            time.sleep(0.01)
+
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+
+    def _inference_loop(self):
+        """Runs ByteTrack person tracking and pose estimation on the newest available frame."""
+        frame_count = 0
+        fps_start_time = time.time()
+
+        while self.is_running:
+            frame = None
+            with self._frame_lock:
+                if self.latest_frame is not None:
+                    frame = self.latest_frame.copy()
+
+            if frame is None:
+                time.sleep(0.03)
+                continue
+
+            t0 = time.time()
+            annotated_frame = frame.copy()
+
+            try:
+                # 1. ByteTrack Person Tracking (Class 0: person in COCO)
+                track_results = self.person_model.track(
+                    source=frame,
+                    persist=True,
+                    classes=[0],
+                    conf=settings.ml_confidence_threshold,
+                    tracker=self.tracker_config,
+                    verbose=False
+                )
+
+                tracked_persons = []
+                if track_results and len(track_results) > 0 and track_results[0].boxes is not None:
+                    boxes = track_results[0].boxes
+                    for idx, box in enumerate(boxes):
+                        track_id = int(box.id[0]) if (box.id is not None and len(box.id) > 0) else (idx + 1)
+                        xyxy = box.xyxy[0].cpu().numpy().tolist()
+                        conf = float(box.conf[0].cpu().numpy())
+                        tracked_persons.append({
+                            "track_id": track_id,
+                            "bbox": (xyxy[0], xyxy[1], xyxy[2], xyxy[3]),
+                            "conf": conf
+                        })
+
+                # Also detect crowd heads using specialized Crowd.pt model
+                head_count = 0
+                head_boxes = []
+                try:
+                    crowd_results = self.crowd_model(
+                        source=frame,
+                        conf=settings.ml_confidence_threshold,
+                        verbose=False
+                    )
+                    if crowd_results and len(crowd_results) > 0 and crowd_results[0].boxes is not None:
+                        head_count = len(crowd_results[0].boxes)
+                        for hb in crowd_results[0].boxes:
+                            head_boxes.append(hb.xyxy[0].cpu().numpy().tolist())
+                except Exception:
+                    pass
+
+                self.head_count = head_count
+                self.latest_head_boxes = head_boxes
+
+                # Camera Motion Compensation (GMC) - Track camera rotation and ego-motion
+                is_rotating, delta_theta, scene_rotation_deg = self.camera_motion_compensator.process_frame(
+                    frame, [p["bbox"] for p in tracked_persons]
+                )
+
+                # Responsive person count: maximum of full-body persons or dense crowd heads
+                self.person_count = max(len(tracked_persons), head_count)
+                self.density_value, self.density_level = self.crowd_counter.calculate_density(
+                    self.person_count, self.area_sq_meters
+                )
+
+                # 2. Pose & Fall Detection on frame
+                pose_results = self.pose_model(
+                    source=frame,
+                    conf=settings.ml_confidence_threshold,
+                    verbose=False
+                )
+
+                detected_poses = []
+                if pose_results and len(pose_results) > 0:
+                    p_boxes = pose_results[0].boxes
+                    p_kpts = None
+                    if hasattr(pose_results[0], 'keypoints') and pose_results[0].keypoints is not None:
+                        try:
+                            p_kpts = pose_results[0].keypoints.data.cpu().numpy()
+                        except Exception:
+                            p_kpts = None
+
+                    if p_boxes is not None and len(p_boxes) > 0:
+                        for idx, p_box in enumerate(p_boxes):
+                            pxyxy = p_box.xyxy[0].cpu().numpy().tolist()
+                            p_cls = int(p_box.cls[0]) if p_box.cls is not None else 1
+                            kpts = p_kpts[idx] if (p_kpts is not None and idx < len(p_kpts)) else None
+                            detected_poses.append({
+                                "bbox": (pxyxy[0], pxyxy[1], pxyxy[2], pxyxy[3]),
+                                "keypoints": kpts,
+                                "is_fall": (p_cls == 0) # pose.pt class 0 is 'Fall'
+                            })
+
+                # 3. Match Pose & Fall Evaluations to Tracked Persons via IoU
+                active_falls = 0
+                track_evaluations = []
+
+                for person in tracked_persons:
+                    t_id = person["track_id"]
+                    t_box = person["bbox"]
+
+                    matched_kpts = None
+                    model_is_fall = False
+                    best_iou = 0.35
+
+                    for pose in detected_poses:
+                        iou = compute_iou(t_box, pose["bbox"])
+                        if iou > best_iou:
+                            best_iou = iou
+                            matched_kpts = pose["keypoints"]
+                            if pose.get("is_fall"):
+                                model_is_fall = True
+
+                    rule_status, conf = self.fall_detector.classify_person_fall(
+                        track_id=t_id,
+                        bbox=t_box,
+                        keypoints=matched_kpts,
+                        camera_rotating=is_rotating,
+                        scene_rotation_deg=scene_rotation_deg
+                    )
+
+                    # Rotation Veto: If the camera is rotating, veto all fall alerts
+                    if is_rotating:
+                        status = "NOT_FALL"
+                    else:
+                        status = "FALL" if (model_is_fall or rule_status == "FALL") else "NOT_FALL"
+
+                    if status == "FALL":
+                        active_falls += 1
+
+                    track_evaluations.append({
+                        "track_id": t_id,
+                        "status": status,
+                        "confidence": conf,
+                        "bbox": t_box,
+                        "keypoints": matched_kpts
+                    })
+
+                self.fall_count = active_falls
+                self.latest_evaluations = track_evaluations
+
+                # 4. State Transition & DB Sync Logic
+                now = time.time()
+                count_changed = (self.person_count != getattr(self, '_prev_person_count', -1))
+                should_periodic_sync = (now - self.last_sync_time) >= self.sync_interval or count_changed
+
+                with get_db_connection() as conn:
+                    cursor = conn.cursor()
+                    telemetry_repo = TelemetryRepository(cursor)
+                    alert_repo = AlertRepository(cursor)
+
+                    for item in track_evaluations:
+                        t_id = item["track_id"]
+                        status = item["status"]
+                        conf = item["confidence"]
+
+                        transitioned_to_fall = telemetry_repo.upsert_fall_track(
+                            camera_id=self.camera_id,
+                            track_id=t_id,
+                            status=status,
+                            confidence=conf
+                        )
+
+                        # Trigger persistent alert ONLY on transition to FALL
+                        if transitioned_to_fall:
+                            self.alerts_sent_total += 1
+                            alert_repo.create({
+                                "alert_type": "FALL_DETECTED",
+                                "severity": "CRITICAL",
+                                "zone_id": self.zone_id,
+                                "camera_id": self.camera_id,
+                                "track_id": t_id,
+                                "confidence": conf,
+                                "message": f"Critical Fall Detected on Track ID #{t_id} [Camera #{self.camera_id}]",
+                                "status": "new"
+                            })
+                            logger.warning("STATE TRANSITION: Track ID #%d FALL confirmed! Alert recorded.", t_id)
+
+                    if should_periodic_sync:
+                        self.last_sync_time = now
+                        self._prev_person_count = self.person_count
+                        # Upsert live crowd density immediately with head_count
+                        telemetry_repo.upsert_crowd_density(
+                            camera_id=self.camera_id,
+                            camera_url=str(self.camera_url),
+                            zone_id=self.zone_id,
+                            person_count=self.person_count,
+                            density_value=self.density_value,
+                            density_level=self.density_level,
+                            head_count=self.head_count
+                        )
+                        # Also sync zones table current_occupancy & density_level
+                        try:
+                            cursor.execute(
+                                "UPDATE zones SET current_occupancy = ?, density_level = ? WHERE id = ?",
+                                (self.person_count, self.density_level.lower(), self.zone_id)
+                            )
+                        except Exception as e:
+                            logger.error("Failed to sync zone occupancy: %s", e)
+                        # Prune ghost tracks
+                        telemetry_repo.prune_stale_tracks(self.camera_id, seconds=10)
+                        # Append permanent time-series history for Chart.js
+                        telemetry_repo.insert_detection_history(
+                            camera_id=self.camera_id,
+                            zone_id=self.zone_id,
+                            person_count=self.person_count,
+                            density_value=self.density_value,
+                            fall_count=self.fall_count,
+                            alerts_sent=self.alerts_sent_total,
+                            head_count=self.head_count
+                        )
+
+                # 5. Render Industrial Visual Overlays on Frame
+                self._draw_overlays(annotated_frame, track_evaluations)
+
+            except Exception as e:
+                logger.error("Error during vision inference: %s", e, exc_info=True)
+
+            # FPS calculation
+            frame_count += 1
+            elapsed = time.time() - fps_start_time
+            if elapsed >= 1.0:
+                self.fps = frame_count / elapsed
+                frame_count = 0
+                fps_start_time = time.time()
+
+            # Encode as JPEG
+            success, buffer = cv2.imencode(".jpg", annotated_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if success:
+                self.latest_annotated_frame = buffer.tobytes()
+
+            # Throttle slightly if needed to target ~25 FPS
+            time_spent = time.time() - t0
+            sleep_needed = max(0.005, (1.0 / 25.0) - time_spent)
+            time.sleep(sleep_needed)
+
+    def _draw_overlays(self, frame: Any, evaluations: List[Dict[str, Any]]):
+        """Draws bounding boxes, ID tags, skeletons, and the top-left HUD bar."""
+        h, w = frame.shape[:2]
+
+        # Draw person bounding boxes & status
+        for item in evaluations:
+            t_id = item["track_id"]
+            status = item["status"]
+            x1, y1, x2, y2 = map(int, item["bbox"])
+
+            # Technical Cobalt (BGR: 186, 82, 15) or Critical Red (BGR: 28, 28, 185)
+            box_color = (28, 28, 185) if status == "FALL" else (186, 82, 15)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), box_color, 2)
+
+            label = f"ID:{t_id} [{status}]"
+            label_size, _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+            label_w, label_h = label_size
+
+            # Label banner
+            bg_y1 = max(0, y1 - label_h - 6)
+            bg_y2 = y1
+            cv2.rectangle(frame, (x1, bg_y1), (x1 + label_w + 8, bg_y2), box_color, -1)
+            cv2.putText(
+                frame,
+                label,
+                (x1 + 4, y1 - 4),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                (255, 255, 255),
+                1,
+                cv2.LINE_AA
+            )
+
+            # Draw pose keypoint dots if available
+            kpts = item.get("keypoints")
+            if kpts is not None:
+                for kp in kpts:
+                    kx, ky = int(kp[0]), int(kp[1])
+                    kc = kp[2] if len(kp) > 2 else 1.0
+                    if kc > 0.4 and 0 <= kx < w and 0 <= ky < h:
+                        cv2.circle(frame, (kx, ky), 3, (0, 220, 255), -1)
+
+        # Top-left HUD Bar
+        hud_text = f"PEOPLE: {self.person_count} | HEADS: {self.head_count} | DENSITY: {self.density_value}/m2 [{self.density_level}] | FALLS: {self.fall_count} | FPS: {self.fps:.1f}"
+        hud_bg_color = (15, 17, 20) # Carbon Slate
+        cv2.rectangle(frame, (0, 0), (w, 32), hud_bg_color, -1)
+        cv2.line(frame, (0, 32), (w, 32), (50, 55, 60), 1)
+
+        status_dot_color = (28, 28, 185) if self.fall_count > 0 else ((15, 140, 45) if self.density_level == "LOW" else (9, 83, 180))
+        cv2.circle(frame, (16, 16), 5, status_dot_color, -1)
+
+        cv2.putText(
+            frame,
+            hud_text,
+            (30, 21),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            (237, 237, 236),
+            1,
+            cv2.LINE_AA
+        )
+
+        # Camera Rotation Indicator on HUD
+        if getattr(self.camera_motion_compensator, "is_camera_rotating", False):
+            cv2.rectangle(frame, (w - 220, 4), (w - 10, 28), (9, 83, 180), -1)
+            cv2.putText(
+                frame,
+                "[ROTATION VETO: ACTIVE]",
+                (w - 215, 20),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.40,
+                (255, 255, 255),
+                1,
+                cv2.LINE_AA
+            )
+
+    def _create_standby_frame(self) -> Optional[bytes]:
+        try:
+            import numpy as np
+            img = np.full((480, 854, 3), (17, 15, 13), dtype=np.uint8) # Carbon Slate
+            # CAD-style frame border
+            cv2.rectangle(img, (20, 20), (834, 460), (46, 42, 38), 1)
+            cv2.putText(img, f"METRO DEFENSE INTELLIGENCE - CAMERA #{self.camera_id}", (40, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (237, 237, 236), 1, cv2.LINE_AA)
+            cv2.putText(img, f"TARGET SOURCE: {self.camera_url}", (40, 88), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (166, 161, 155), 1, cv2.LINE_AA)
+            cv2.putText(img, "[CONNECTING TO VIDEO STREAM...]", (40, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (31, 78, 217), 2, cv2.LINE_AA)
+            
+            # Diagnostic guidance
+            cv2.putText(img, "DIAGNOSTIC STATUS & HOW TO CONNECT:", (40, 175), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1, cv2.LINE_AA)
+            cv2.putText(img, "* If your phone displays '192.0.0.4':", (40, 205), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (100, 180, 240), 1, cv2.LINE_AA)
+            cv2.putText(img, "  This means the phone is on cellular mobile data, which PC cannot reach.", (40, 228), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
+            cv2.putText(img, "  Fix: Turn OFF mobile data on phone, turn ON Wi-Fi, and connect to same Wi-Fi.", (40, 250), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
+            cv2.putText(img, "  Then restart server in IP Webcam - it will show 192.168.1.X:8080.", (40, 272), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
+            cv2.putText(img, "* Alternate: Turn on Phone Mobile Hotspot, connect PC to it, then use the IP.", (40, 310), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (240, 180, 100), 1, cv2.LINE_AA)
+            cv2.putText(img, "* Or click 'Webcam (0)' in the console toolbar to use PC camera.", (40, 345), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (140, 140, 140), 1, cv2.LINE_AA)
+            
+            ret, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            return buf.tobytes() if ret else None
+        except Exception:
+            return None
+
+    async def generate_mjpeg_frames(self):
+        """Yields MJPEG stream chunks for multipart StreamingResponse non-blockingly."""
+        while self.is_running:
+            if self.latest_annotated_frame is not None:
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n\r\n" + self.latest_annotated_frame + b"\r\n"
+                )
+            else:
+                standby_bytes = self._create_standby_frame()
+                if standby_bytes:
+                    yield (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n\r\n" + standby_bytes + b"\r\n"
+                    )
+            await asyncio.sleep(0.04) # ~25 FPS non-blocking
+
+

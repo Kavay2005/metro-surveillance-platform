@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">Metro Safety icon</title>
+  <desc id="desc">A blue metro train icon with a rounded front, two windows, headlights, and rails.</desc>
+  <defs>
+    <linearGradient id="blue" x1="18" y1="10" x2="108" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2F80FF"/>
+      <stop offset="1" stop-color="#0757D8"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#blue)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M38 15h52c11 0 19 8 19 19v54c0 8-4 14-10 18l8 10H78l-7-9H57l-7 9H21l8-10c-6-4-10-10-10-18V34c0-11 8-19 19-19Z" fill="url(#blue)" stroke-width="3"/>
+    <path d="M36 31h56v35H36z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2"/>
+    <path d="M64 32v33" fill="none" stroke="#2F80FF" stroke-width="4"/>
+    <path d="M27 75h74v12c0 7-5 12-12 12H39c-7 0-12-5-12-12Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2"/>
+    <circle cx="38" cy="80" r="4" fill="#2F80FF" stroke="#2F80FF"/>
+    <circle cx="90" cy="80" r="4" fill="#2F80FF" stroke="#2F80FF"/>
+    <path d="M47 91h34" fill="none" stroke="#2F80FF" stroke-width="4"/>
+    <path d="M45 111l-6 8M83 111l6 8" fill="none" stroke="url(#blue)" stroke-width="5"/>
+  </g>
+</svg>

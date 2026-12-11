@@ -1,0 +1,2 @@
+# Drop custom trained fall pose model weights here (e.g. fall_yolov8n_pose.pt).
+# Fallback to yolov8n-pose.pt if not provided.
