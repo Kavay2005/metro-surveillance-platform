@@ -8,6 +8,7 @@ python-multipart>=0.0.9
 websockets>=12.0
 numpy>=1.26.0
 pymysql>=1.1.0
+certifi>=2024.2.2
 opencv-python-headless>=4.9.0
 ultralytics>=8.2.0
 onnxruntime>=1.17.0

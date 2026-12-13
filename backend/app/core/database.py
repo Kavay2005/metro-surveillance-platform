@@ -1,9 +1,9 @@
 import os
-import ssl
 import time
 import queue
 import threading
 import sqlite3
+import certifi
 import pymysql
 import pymysql.cursors
 import logging
@@ -103,15 +103,16 @@ class MySQLConnectionPool:
             "database": settings.db_name,
             "cursorclass": pymysql.cursors.DictCursor,
             "autocommit": False,
-            "connect_timeout": 5,
+            "charset": "utf8mb4",
+            "connect_timeout": 15,
+            "read_timeout": 30,
+            "write_timeout": 30,
         }
         if settings.db_tls_enabled:
             tls_ca = settings.db_tls_ca.strip() if settings.db_tls_ca else ""
-            connect_kwargs["ssl"] = (
-                ssl.create_default_context(cafile=tls_ca)
-                if tls_ca
-                else ssl.create_default_context()
-            )
+            connect_kwargs["ssl_ca"] = tls_ca if tls_ca else certifi.where()
+            connect_kwargs["ssl_verify_cert"] = True
+            connect_kwargs["ssl_verify_identity"] = True
 
         raw_conn = pymysql.connect(**connect_kwargs)
         return raw_conn, time.monotonic()

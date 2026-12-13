@@ -37,23 +37,23 @@ class Settings(BaseSettings):
     )
     db_host: str = Field(
         default="127.0.0.1",
-        validation_alias=AliasChoices("DB_HOST", "db.host")
+        validation_alias=AliasChoices("DB_HOST", "TIDB_HOST", "db.host")
     )
     db_port: int = Field(
         default=3306,
-        validation_alias=AliasChoices("DB_PORT", "db.port")
+        validation_alias=AliasChoices("DB_PORT", "TIDB_PORT", "db.port")
     )
     db_user: str = Field(
         default="root",
-        validation_alias=AliasChoices("DB_USER", "db.user")
+        validation_alias=AliasChoices("DB_USER", "TIDB_USER", "db.user")
     )
     db_password: str = Field(
         default="Rcc#121",
-        validation_alias=AliasChoices("DB_PASSWORD", "db.password")
+        validation_alias=AliasChoices("DB_PASSWORD", "TIDB_PASSWORD", "db.password")
     )
     db_name: str = Field(
         default="metro_safety",
-        validation_alias=AliasChoices("DB_NAME", "db.name")
+        validation_alias=AliasChoices("DB_NAME", "TIDB_DATABASE", "db.name")
     )
     db_pool_min: int = Field(
         default=2,
