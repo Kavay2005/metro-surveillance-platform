@@ -9,7 +9,7 @@ logger = logging.getLogger("metro_platform.telemetry_repository")
 class TelemetryRepository:
     def __init__(self, cursor = Depends(get_db)):
         self.cursor = cursor
-        self.is_mysql = getattr(cursor, "_is_mysql", False) or (settings.db_driver == "mysql")
+        self.is_mysql = getattr(cursor, "_is_mysql", False)
 
     def upsert_crowd_density(
         self,

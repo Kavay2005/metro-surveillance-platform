@@ -36,11 +36,19 @@ def compute_iou(box1: Tuple[float, float, float, float], box2: Tuple[float, floa
     return inter_area / max(1.0, union_area)
 
 class VisionPipeline:
-    def __init__(self, camera_id: int, camera_url: str, zone_id: int = 1, area_sq_meters: float = 50.0):
+    def __init__(
+        self,
+        camera_id: int,
+        camera_url: str,
+        zone_id: int = 1,
+        area_sq_meters: float = 50.0,
+        preloaded_models: Optional[Dict[str, Any]] = None,
+    ):
         self.camera_id = camera_id
         self.camera_url = camera_url
         self.zone_id = zone_id
         self.area_sq_meters = area_sq_meters
+        self._preloaded_models = preloaded_models
 
         self.fall_detector = FallDetector(
             aspect_ratio_threshold=settings.ml_fall_aspect_ratio_threshold,
@@ -75,35 +83,17 @@ class VisionPipeline:
         # Models
         self._init_models()
 
-    def _resolve_model_path(self, configured_path: str, fallback_name: str) -> str:
-        """Resolves local model weights or falls back to Ultralytics standard model."""
-        base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        abs_path = os.path.join(base_dir, configured_path)
-        if os.path.exists(abs_path) and os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0:
-            logger.info("Loaded custom model weights: %s", abs_path)
-            return abs_path
-        # Also check alternative names in the weights directory
-        parent_dir = os.path.dirname(abs_path)
-        if os.path.exists(parent_dir):
-            for candidate in os.listdir(parent_dir):
-                if candidate.lower().endswith(".pt"):
-                    candidate_full = os.path.join(parent_dir, candidate)
-                    if os.path.getsize(candidate_full) > 0:
-                        logger.info("Loaded alternate custom model weights: %s", candidate_full)
-                        return candidate_full
-        logger.info("Custom weights %s not found. Initializing with default %s", configured_path, fallback_name)
-        return fallback_name
-
     def _init_models(self):
-        crowd_weights = self._resolve_model_path(settings.ml_crowd_model_path, "yolov8n.pt")
-        fall_weights = self._resolve_model_path(settings.ml_fall_model_path, "yolov8n-pose.pt")
+        if (
+            not self._preloaded_models
+            or self._preloaded_models.get("crowd_detection") is None
+            or self._preloaded_models.get("fall_pose") is None
+        ):
+            raise RuntimeError("Startup models not loaded into VisionPipeline")
 
-        logger.info("Initializing YOLO Crowd Model (%s)...", crowd_weights)
-        self.crowd_model = YOLO(crowd_weights)
-        self.person_model = YOLO("yolov8n.pt")
-
-        logger.info("Initializing YOLO Pose Model (%s)...", fall_weights)
-        self.pose_model = YOLO(fall_weights)
+        self.crowd_model = self._preloaded_models["crowd_detection"]
+        self.person_model = YOLO("yolov8n.pt", task="detect")
+        self.pose_model = self._preloaded_models["fall_pose"]
 
         # Resolve tracker path
         base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))

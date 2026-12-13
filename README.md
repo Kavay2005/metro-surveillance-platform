@@ -53,7 +53,7 @@ Metro stations experience high passenger throughput and dynamic safety risks nea
 - **Framework**: FastAPI (`uvicorn` ASGI server)
 - **Computer Vision & ML**: Ultralytics (`Crowd.pt`, `pose.pt`, `yolov8n.pt`), OpenCV (`cv2`), NumPy
 - **Configuration**: `pydantic-settings` reading `backend/resources/application.properties`
-- **Database**: Parameterized Raw SQL via `PyMySQL` (MySQL) with automatic `sqlite3` fallback (`backend/metro_safety.db`)
+- **Database**: Parameterized Raw SQL via `PyMySQL` (MySQL) with automatic `sqlite3` fallback (`backend/local_fallback.db`)
 - **Authentication**: JWT (`python-jose`, HS256) and `passlib[bcrypt]` password hashing
 
 ### Frontend (`frontend/`)
@@ -74,7 +74,7 @@ metro_platform/
 │   ├── main.py                      # FastAPI entry point, lifespan, routers, health endpoint
 │   ├── run_backend.py               # Convenience Uvicorn runner script (port 8000)
 │   ├── requirements.txt             # Python dependencies
-│   ├── metro_safety.db              # Local SQLite fallback database
+│   ├── local_fallback.db            # Local SQLite fallback database (auto-created when MySQL unavailable)
 │   ├── ml/
 │   │   ├── crowd_detection/         # Crowd head model weights (Crowd.pt) & data.yaml
 │   │   ├── fall_pose/               # Fall pose model weights (pose.pt) & data.yaml
@@ -179,10 +179,94 @@ npm run build
 
 Runtime backend settings are centralized in `backend/resources/application.properties`.
 
-### Database (MySQL & SQLite Fallback)
+### Database (MySQL Connection Pooling & SQLite Fallback)
 - Default driver is `db.driver=mysql` (`127.0.0.1:3306`, database `metro_safety`).
+- **Connection Pooling (`MySQLConnectionPool`)**: Keeps a thread-safe pool of open `PyMySQL` connections in memory (`db.pool.max_size=10`, `db.pool.timeout_seconds=10`) to avoid opening a new connection on every request and hitting free-tier connection limits.
+- **Serverless Cloud Resilience (Render + TiDB Cloud)**:
+  - `db.pool.pre_ping=true` & `db.pool.ping_idle_seconds=30`: Validates idle pooled connections (`ping(reconnect=False)`) if unused for `>= 30` seconds, preventing `MySQL server has gone away` errors without extra round-trips on active traffic.
+  - `db.pool.recycle_seconds=280`: Refreshes connections older than 280 seconds before serverless MySQL drops idle links.
+  - `db.tls_enabled=true` & `db.tls_ca=<path>`: Optional TLS configuration for cloud MySQL providers such as TiDB Cloud.
 - On startup, `init_db()` applies the DDL schema (`schema_mysql.sql` or `schema.sql`) and runs backward-compatible `ALTER TABLE` checks.
-- If MySQL cannot be reached, `get_db_connection()` automatically falls back to local SQLite (`backend/metro_safety.db`).
+- If MySQL cannot be reached, `get_db_connection()` automatically falls back to local SQLite (`backend/local_fallback.db`).
+
+### Cloud Deployment (Render + Cloudflare Pages)
+- **CORS Policy (`CORSMiddleware`)**:
+  - Set `FRONTEND_URL` (e.g., `https://your-app.pages.dev`) or `CORS_ORIGINS` (comma-separated) in Render environment variables.
+  - `CORS_ORIGIN_REGEX` defaults to `https://.*\.pages\.dev` so Cloudflare Pages preview branch deployments (`<hash>.<project>.pages.dev`) are permitted alongside production.
+- **Render Health Check (`/health`)**:
+  - `GET /health` executes a lightweight `SELECT 1` database probe and returns `200 OK` (`{"status": "healthy", "database": "connected"}`) or `503 Service Unavailable` if the database is unreachable.
+
+### How to Run in Live Production (TiDB Cloud + Hugging Face + Render + Cloudflare Pages + Tunnel)
+
+In production, four independent cloud services work together alongside your local phone/laptop camera tunnel:
+
+```text
+Phone IP Webcam (http://192.168.1.100:8080/video)
+   │
+   ▼  (exposed via cloudflared / ngrok running on your laptop)
+Public Tunnel URL (https://bright-river-stone-owl.trycloudflare.com/video)
+   │
+   ▼  (Render Backend reads frames via cv2.VideoCapture)
+Render FastAPI Backend (https://your-backend.onrender.com)
+   ├── Downloads .onnx models once at startup ◀── Hugging Face Hub (HF_REPO_ID)
+   ├── Stores counts, tracks & alerts        ──▶ TiDB Cloud MySQL (TLS + Connection Pool)
+   │
+   ▼  (streams annotated MJPEG + WebSocket alerts)
+Cloudflare Pages Dashboard (https://your-app.pages.dev)
+```
+
+#### Step 1: Upload ONNX Models to Hugging Face Hub
+Upload your exported ONNX models (`Crowd.onnx` and `pose.onnx`) to a Hugging Face model repository (e.g., `yourusername/vision-models`) using this exact folder structure:
+```text
+crowd_detection/Crowd.onnx
+fall_pose/pose.onnx
+```
+
+#### Step 2: Set Up Serverless MySQL (TiDB Cloud)
+Create a TiDB Cloud cluster and database (`metro_safety`), and note your host, port (`4000`), username, password, and CA certificate path (if using TLS).
+
+#### Step 3: Deploy the Backend on Render
+Create a Render Web Service pointing to `backend/` (Root Directory: `backend`, Start Command: `python run_backend.py`) and set these environment variables (see `.env.example`):
+- **Database & Pool**:
+  - `DB_DRIVER=mysql`, `DB_HOST=<tidb-host>`, `DB_PORT=4000`, `DB_USER=<user>`, `DB_PASSWORD=<pass>`, `DB_NAME=metro_safety`
+  - `DB_TLS_ENABLED=true`, `DB_TLS_CA=/etc/ssl/certs/ca-certificates.crt`
+  - `DB_POOL_MAX=10`, `DB_POOL_PRE_PING=true`, `DB_POOL_PING_IDLE_SECONDS=30`, `DB_POOL_RECYCLE_SECONDS=280`
+- **Security & CORS**:
+  - `SECRET_KEY=<long-random-string>`
+  - `FRONTEND_URL=https://your-app.pages.dev`
+  - `CORS_ORIGINS=https://your-app.pages.dev,http://localhost:3000`
+  - `CORS_ORIGIN_REGEX=https://.*\.(pages\.dev|hf\.space)`
+- **Hugging Face Models & Camera Startup**:
+  - `HF_REPO_ID=yourusername/vision-models`
+  - `HF_TOKEN=<your_hf_read_token>` (only required if the HF repo is private)
+  - `HF_MODEL_REVISION=main`
+  - `CAMERA_AUTO_START=false` (Render boots cleanly and waits for you to connect a tunnel URL)
+- **Render Health Check Path**: `/health` (returns `200 OK` when `SELECT 1` succeeds; `/model-status` verifies both ONNX models loaded once at startup).
+
+#### Step 4: Deploy the Frontend on Cloudflare Pages
+Create a Cloudflare Pages project with Root Directory `frontend`, Build Command `npm run build`, Build Output `dist`, and set these build-time environment variables (see `frontend/.env.example`):
+- `VITE_API_BASE_URL=https://your-backend.onrender.com/api/v1`
+- `VITE_WS_URL=wss://your-backend.onrender.com/ws/live`
+
+*(Note: **Cloudflare Pages** only hosts your static React website — it does not automatically open a tunnel to your home Wi-Fi.)*
+
+#### Step 5: Stream Your Live Phone Camera via Laptop Tunnel
+Because Render runs outside your home/station Wi-Fi, it cannot reach private LAN IPs like `192.168.1.100:8080` directly. Whenever you want to stream live video:
+1. Start the **IP Webcam** app on your phone (connected to your Wi-Fi). Note the IP displayed on screen, e.g., `http://192.168.1.100:8080`.
+2. On your **laptop** (on the same Wi-Fi), open PowerShell and run a tunnel (keep this terminal window open):
+   ```powershell
+   # Option A: Cloudflare Tunnel (no account required for quick tunnels)
+   cloudflared tunnel --url http://192.168.1.100:8080
+
+   # Option B: ngrok
+   ngrok http http://192.168.1.100:8080
+   ```
+3. Copy the public HTTPS URL printed in your terminal (for example, `https://bright-river-stone-owl.trycloudflare.com` or `https://a1b2-203-0-113-45.ngrok-free.app`) and append `/video`:
+   ```text
+   https://bright-river-stone-owl.trycloudflare.com/video
+   ```
+4. Open your **Cloudflare Pages** dashboard (`https://your-app.pages.dev`), sign in, navigate to **Zones**, paste that `https://.../video` URL into **TUNNEL / SOURCE URL**, and click **Connect**.
+   - Render starts `cv2.VideoCapture("https://.../video")`, runs detection/tracking, and streams the annotated MJPEG feed and WebSocket alerts back to your browser — no Render redeploy needed when your temporary tunnel URL changes.
 
 ### Camera Stream Sources
 Set `camera.default.url` in `backend/resources/application.properties` (or pass a URL via the Live Stream console):

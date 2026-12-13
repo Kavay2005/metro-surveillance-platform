@@ -23,65 +23,97 @@ class Settings(BaseSettings):
     )
     server_port: int = Field(
         default=8000,
-        validation_alias=AliasChoices("server.port", "SERVER_PORT")
+        validation_alias=AliasChoices("PORT", "SERVER_PORT", "server.port")
     )
 
     # Database Configuration (Raw SQL)
     db_driver: str = Field(
         default="mysql",
-        validation_alias=AliasChoices("db.driver", "DB_DRIVER")
+        validation_alias=AliasChoices("DB_DRIVER", "db.driver")
     )
     db_url: str = Field(
         default="mysql://root:Rcc#121@127.0.0.1:3306/metro_safety",
-        validation_alias=AliasChoices("db.url", "DB_URL", "DATABASE_URL")
+        validation_alias=AliasChoices("DB_URL", "DATABASE_URL", "db.url")
     )
     db_host: str = Field(
         default="127.0.0.1",
-        validation_alias=AliasChoices("db.host", "DB_HOST")
+        validation_alias=AliasChoices("DB_HOST", "db.host")
     )
     db_port: int = Field(
         default=3306,
-        validation_alias=AliasChoices("db.port", "DB_PORT")
+        validation_alias=AliasChoices("DB_PORT", "db.port")
     )
     db_user: str = Field(
         default="root",
-        validation_alias=AliasChoices("db.user", "DB_USER")
+        validation_alias=AliasChoices("DB_USER", "db.user")
     )
     db_password: str = Field(
         default="Rcc#121",
-        validation_alias=AliasChoices("db.password", "DB_PASSWORD")
+        validation_alias=AliasChoices("DB_PASSWORD", "db.password")
     )
     db_name: str = Field(
         default="metro_safety",
-        validation_alias=AliasChoices("db.name", "DB_NAME")
+        validation_alias=AliasChoices("DB_NAME", "db.name")
     )
     db_pool_min: int = Field(
         default=2,
-        validation_alias=AliasChoices("db.pool.min_size", "DB_POOL_MIN")
+        validation_alias=AliasChoices("DB_POOL_MIN", "db.pool.min_size")
     )
     db_pool_max: int = Field(
         default=10,
-        validation_alias=AliasChoices("db.pool.max_size", "DB_POOL_MAX")
+        validation_alias=AliasChoices("DB_POOL_MAX", "db.pool.max_size")
+    )
+    db_pool_pre_ping: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("DB_POOL_PRE_PING", "db.pool.pre_ping")
+    )
+    db_pool_ping_idle_seconds: int = Field(
+        default=30,
+        validation_alias=AliasChoices("DB_POOL_PING_IDLE_SECONDS", "db.pool.ping_idle_seconds")
+    )
+    db_pool_recycle_seconds: int = Field(
+        default=280,
+        validation_alias=AliasChoices("DB_POOL_RECYCLE_SECONDS", "db.pool.recycle_seconds")
+    )
+    db_pool_timeout_seconds: int = Field(
+        default=10,
+        validation_alias=AliasChoices("DB_POOL_TIMEOUT_SECONDS", "db.pool.timeout_seconds")
+    )
+    db_tls_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("DB_TLS_ENABLED", "db.tls_enabled")
+    )
+    db_tls_ca: str = Field(
+        default="",
+        validation_alias=AliasChoices("DB_TLS_CA", "db.tls_ca")
     )
 
     # Security & JWT Configuration
     jwt_secret: str = Field(
         default="metro-platform-super-secure-production-jwt-secret-key-2026-xyz",
-        validation_alias=AliasChoices("security.jwt.secret", "jwt.secret", "SECRET_KEY")
+        validation_alias=AliasChoices("SECRET_KEY", "security.jwt.secret", "jwt.secret")
     )
     jwt_algorithm: str = Field(
         default="HS256",
-        validation_alias=AliasChoices("security.jwt.algorithm", "JWT_ALGORITHM")
+        validation_alias=AliasChoices("JWT_ALGORITHM", "security.jwt.algorithm")
     )
     jwt_expiration_minutes: int = Field(
         default=1440,
-        validation_alias=AliasChoices("security.jwt.expiration_minutes", "ACCESS_TOKEN_EXPIRE_MINUTES")
+        validation_alias=AliasChoices("ACCESS_TOKEN_EXPIRE_MINUTES", "security.jwt.expiration_minutes")
     )
 
     # CORS
+    frontend_url: str = Field(
+        default="http://localhost:5173",
+        validation_alias=AliasChoices("FRONTEND_URL", "frontend.url")
+    )
     cors_allowed_origins: Union[str, List[str]] = Field(
         default="http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173",
-        validation_alias=AliasChoices("cors.allowed_origins", "CORS_ORIGINS")
+        validation_alias=AliasChoices("CORS_ORIGINS", "cors.allowed_origins")
+    )
+    cors_allowed_origin_regex: str = Field(
+        default=r"https://.*\.(pages\.dev|hf\.space)",
+        validation_alias=AliasChoices("CORS_ORIGIN_REGEX", "cors.allowed_origin_regex")
     )
 
     # AI Vision & Logic Engine Rules
@@ -94,7 +126,7 @@ class Settings(BaseSettings):
 
     # ML Models & ByteTrack Paths
     ml_crowd_model_path: str = Field(
-        default="ml/crowd_detection/weights/Crowd.pt",
+        default="ml/crowd_detection/weights/Crowd.onnx",
         validation_alias=AliasChoices("ml.crowd.model_path", "ML_CROWD_MODEL_PATH")
     )
     ml_crowd_data_yaml: str = Field(
@@ -102,7 +134,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("ml.crowd.data_yaml", "ML_CROWD_DATA_YAML")
     )
     ml_fall_model_path: str = Field(
-        default="ml/fall_pose/weights/pose.pt",
+        default="ml/fall_pose/weights/pose.onnx",
         validation_alias=AliasChoices("ml.fall.model_path", "ML_FALL_MODEL_PATH")
     )
     ml_fall_data_yaml: str = Field(
@@ -131,11 +163,27 @@ class Settings(BaseSettings):
     )
     camera_default_url: str = Field(
         default="http://192.168.1.7:8080/video",
-        validation_alias=AliasChoices("camera.default.url", "CAMERA_DEFAULT_URL")
+        validation_alias=AliasChoices("CAMERA_DEFAULT_URL", "camera.default.url")
     )
     camera_default_capacity: int = Field(
         default=50,
-        validation_alias=AliasChoices("camera.default.capacity", "CAMERA_DEFAULT_CAPACITY")
+        validation_alias=AliasChoices("CAMERA_DEFAULT_CAPACITY", "camera.default.capacity")
+    )
+    camera_auto_start: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("CAMERA_AUTO_START", "camera.auto_start")
+    )
+    hf_repo_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("HF_REPO_ID", "hf.repo_id")
+    )
+    hf_token: str = Field(
+        default="",
+        validation_alias=AliasChoices("HF_TOKEN", "hf.token")
+    )
+    hf_model_revision: str = Field(
+        default="main",
+        validation_alias=AliasChoices("HF_MODEL_REVISION", "hf.model_revision")
     )
 
 
@@ -158,9 +206,15 @@ class Settings(BaseSettings):
 
     @property
     def BACKEND_CORS_ORIGINS(self) -> List[str]:
-        if isinstance(self.cors_allowed_origins, list):
-            return self.cors_allowed_origins
-        return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]
+        origins: List[str] = []
+        if self.frontend_url and self.frontend_url.strip():
+            origins.append(self.frontend_url.strip().rstrip("/"))
+        raw = self.cors_allowed_origins if isinstance(self.cors_allowed_origins, list) else self.cors_allowed_origins.split(",")
+        for o in raw:
+            cleaned = o.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+        return origins
 
     @property
     def FALL_CONFIRMATION_FRAMES(self) -> int:

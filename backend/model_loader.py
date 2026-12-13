@@ -1,0 +1,74 @@
+import os
+import logging
+from pathlib import Path
+from typing import Dict
+from dotenv import load_dotenv
+from huggingface_hub import hf_hub_download
+from ultralytics import YOLO
+
+load_dotenv()
+
+logger = logging.getLogger("metro_platform.model_loader")
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+def _resolve_onnx_or_download(
+    local_rel_path: str,
+    hf_filename: str,
+    fallback_name: str,
+) -> Path:
+    """
+    1. Checks local weights directory first.
+    2. If missing and HF_REPO_ID is set, downloads from Hugging Face Hub into HF cache.
+    3. Otherwise falls back to default Ultralytics model name.
+    """
+    local_path = BASE_DIR / local_rel_path
+    if local_path.is_file() and local_path.stat().st_size > 0:
+        logger.info("Using local model weights: %s", local_path)
+        return local_path
+
+    repo_id = os.environ.get("HF_REPO_ID", "").strip()
+    if repo_id:
+        token = os.environ.get("HF_TOKEN") or None
+        revision = os.environ.get("HF_MODEL_REVISION", "main").strip() or "main"
+        downloaded_path = hf_hub_download(
+            repo_id=repo_id,
+            filename=hf_filename,
+            revision=revision,
+            token=token,
+        )
+        logger.info("Downloaded %s from Hugging Face Hub (%s@%s)", hf_filename, repo_id, revision)
+        return Path(downloaded_path)
+
+    logger.warning("Local weights %s not found and HF_REPO_ID not set; falling back to %s", local_rel_path, fallback_name)
+    return Path(fallback_name)
+
+
+def download_models() -> Dict[str, Path]:
+    """Resolves or downloads both ONNX models and returns their local Paths."""
+    crowd_model_path = _resolve_onnx_or_download(
+        local_rel_path="ml/crowd_detection/weights/Crowd.onnx",
+        hf_filename="crowd_detection/Crowd.onnx",
+        fallback_name="yolov8n.pt",
+    )
+    pose_model_path = _resolve_onnx_or_download(
+        local_rel_path="ml/fall_pose/weights/pose.onnx",
+        hf_filename="fall_pose/pose.onnx",
+        fallback_name="yolov8n-pose.pt",
+    )
+    return {
+        "crowd_detection": crowd_model_path,
+        "fall_pose": pose_model_path,
+    }
+
+
+def load_models() -> Dict[str, YOLO]:
+    """Downloads (if needed) and loads both ONNX models into Ultralytics YOLO objects."""
+    paths = download_models()
+    crowd_model = YOLO(str(paths["crowd_detection"]), task="detect")
+    pose_model = YOLO(str(paths["fall_pose"]), task="pose")
+    return {
+        "crowd_detection": crowd_model,
+        "fall_pose": pose_model,
+    }

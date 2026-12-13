@@ -59,14 +59,15 @@ class UserRepository:
 
     def create(self, user_data: Dict[str, Any]) -> Dict[str, Any]:
         query = """
-            INSERT INTO users (first_name, last_name, username, email, hashed_password, phone_number, role, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO users (first_name, last_name, username, email, password_hash, hashed_password, phone_number, role, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         self.cursor.execute(query, (
             user_data.get("first_name"),
             user_data.get("last_name"),
             user_data["username"],
             user_data["email"],
+            user_data["hashed_password"],
             user_data["hashed_password"],
             user_data.get("phone_number"),
             user_data.get("role", "OPERATOR"),

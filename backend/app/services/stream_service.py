@@ -9,6 +9,11 @@ logger = logging.getLogger("metro_platform.stream_service")
 class StreamService:
     def __init__(self):
         self._active_pipelines: Dict[int, VisionPipeline] = {}
+        self._preloaded_models: Optional[Dict[str, Any]] = None
+
+    def set_models(self, models: Dict[str, Any]) -> None:
+        """Stores startup-loaded models so every stream reuses them without reloading."""
+        self._preloaded_models = models
 
     def get_pipeline(self, camera_id: int) -> Optional[VisionPipeline]:
         return self._active_pipelines.get(camera_id)
@@ -19,6 +24,9 @@ class StreamService:
 
     def start_stream(self, camera_id: int, camera_url: Optional[str] = None) -> VisionPipeline:
         """Starts an active vision pipeline for the specified camera."""
+        if not self._preloaded_models:
+            raise RuntimeError("Startup models not set on StreamService")
+
         # Stop existing pipeline if running
         if camera_id in self._active_pipelines:
             self.stop_stream(camera_id)
@@ -57,7 +65,8 @@ class StreamService:
             camera_id=camera_id,
             camera_url=effective_url,
             zone_id=zone_id,
-            area_sq_meters=area_sq_m
+            area_sq_meters=area_sq_m,
+            preloaded_models=self._preloaded_models,
         )
         pipeline.start()
         self._active_pipelines[camera_id] = pipeline

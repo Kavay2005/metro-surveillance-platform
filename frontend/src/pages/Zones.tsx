@@ -11,6 +11,7 @@ import { StatusPill } from "../components/StatusPill";
 import { CustomButton } from "../components/CustomButton";
 import { CustomIcon } from "../components/CustomIcon";
 import { Zone } from "../types/zone";
+import { API_BASE_URL } from "../utils/constants";
 import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
 import { selectZone, closeZoneDrawer } from "../slices/zoneSlice";
 
@@ -21,11 +22,13 @@ export default function Zones() {
   const selectedZoneId = useAppSelector((state) => state.zone.selectedZoneId);
   const selectedZone = zones.find((z) => z.id === selectedZoneId) || null;
 
-  // Active stream state (auto-connected directly to backend pipeline)
+  // Active stream state (supports dynamic ngrok / cloudflared tunnel URLs)
   const [activeCameraId, setActiveCameraId] = useState<number>(1);
   const [sessionTimestamp, setSessionTimestamp] = useState<number>(Date.now());
   const [streamError, setStreamError] = useState<boolean>(false);
-  const [cameraUrlInput, setCameraUrlInput] = useState<string>("http://192.0.0.4:8080/video");
+  const [cameraUrlInput, setCameraUrlInput] = useState<string>(
+    () => localStorage.getItem("metro_last_camera_url") || ""
+  );
   const [streamFeedback, setStreamFeedback] = useState<string | null>(null);
   const [startStream, { isLoading: isStartingStream }] = useStartStreamMutation();
 
@@ -75,17 +78,29 @@ export default function Zones() {
   };
 
   React.useEffect(() => {
+    const saved = localStorage.getItem("metro_last_camera_url");
+    if (saved) return;
     const currentCam = cameras.find((c) => c.id === activeCameraId);
     if (currentCam && currentCam.camera_url) {
       setCameraUrlInput(currentCam.camera_url);
     }
   }, [activeCameraId, cameras]);
 
+  const isCloudDashboard =
+    typeof window !== "undefined" &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1";
+
+  const isPrivateLanUrl = /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.0\.0\.|127\.0\.0\.1|localhost)/i.test(
+    cameraUrlInput.trim()
+  );
+
   const handleConnectStreamUrl = async (overrideUrl?: string) => {
     const targetUrl = (overrideUrl !== undefined ? overrideUrl : cameraUrlInput).trim();
     if (!targetUrl) return;
     try {
       setStreamFeedback("Connecting...");
+      localStorage.setItem("metro_last_camera_url", targetUrl);
       await startStream({ cameraId: activeCameraId, cameraUrl: targetUrl }).unwrap();
       setStreamError(false);
       setSessionTimestamp(Date.now());
@@ -196,74 +211,59 @@ export default function Zones() {
             </div>
           </div>
 
-          {/* Stream Source URL & Camera Controller Bar */}
-          <div className="mb-3 p-2.5 rounded-lg bg-[#0D0F11] border border-[#262A2E] flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 flex-1 min-w-[260px]">
-              <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap">
-                SOURCE URL:
-              </span>
-              <input
-                type="text"
-                value={cameraUrlInput}
-                onChange={(e) => setCameraUrlInput(e.target.value)}
-                placeholder="http://192.0.0.4:8080/video or 0"
-                className="flex-1 px-2.5 py-1 text-xs font-mono bg-[#14171A] border border-[#262A2E] text-slate-200 rounded focus:outline-none focus:border-blue-500"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setCameraUrlInput("http://192.0.0.4:8080/video");
-                  handleConnectStreamUrl("http://192.0.0.4:8080/video");
-                }}
-                className="px-2 py-1 text-[11px] font-mono rounded bg-blue-600/20 text-blue-400 border border-blue-500/30 hover:bg-blue-600/30 transition-colors"
-                title="Connect Phone IP Camera (192.0.0.4:8080)"
-              >
-                192.0.0.4:8080
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCameraUrlInput("http://192.168.1.7:8080/video");
-                  handleConnectStreamUrl("http://192.168.1.7:8080/video");
-                }}
-                className="px-2 py-1 text-[11px] font-mono rounded bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition-colors"
-                title="Connect Phone IP Camera (192.168.1.7:8080)"
-              >
-                192.168.1.7:8080
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCameraUrlInput("0");
-                  handleConnectStreamUrl("0");
-                }}
-                className="px-2 py-1 text-[11px] font-mono rounded bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition-colors"
-                title="Connect PC Local Webcam (0)"
-              >
-                Webcam (0)
-              </button>
-              <CustomButton
-                variant="primary"
-                size="sm"
-                onClick={() => handleConnectStreamUrl()}
-                disabled={isStartingStream}
-              >
-                {isStartingStream ? "Connecting..." : "Connect Feed"}
-              </CustomButton>
-              {streamFeedback && (
-                <span className="text-[11px] font-mono text-emerald-400">
-                  {streamFeedback}
+          {/* Stream Source / Tunnel URL & Camera Controller Bar */}
+          <div className="mb-3 p-2.5 rounded-lg bg-[#0D0F11] border border-[#262A2E] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-1 min-w-[260px]">
+                <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap">
+                  TUNNEL / SOURCE URL:
                 </span>
-              )}
+                <input
+                  type="text"
+                  value={cameraUrlInput}
+                  onChange={(e) => setCameraUrlInput(e.target.value)}
+                  placeholder="https://your-tunnel.trycloudflare.com/video or 0"
+                  className="flex-1 px-2.5 py-1 text-xs font-mono bg-[#14171A] border border-[#262A2E] text-slate-200 rounded focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCameraUrlInput("0");
+                    handleConnectStreamUrl("0");
+                  }}
+                  className="px-2 py-1 text-[11px] font-mono rounded bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition-colors"
+                  title="Connect Local Webcam (0)"
+                >
+                  Webcam (0)
+                </button>
+                <CustomButton
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handleConnectStreamUrl()}
+                  disabled={isStartingStream}
+                >
+                  {isStartingStream ? "Connecting..." : "Connect"}
+                </CustomButton>
+                {streamFeedback && (
+                  <span className="text-[11px] font-mono text-emerald-400">
+                    {streamFeedback}
+                  </span>
+                )}
+              </div>
             </div>
+            {isCloudDashboard && isPrivateLanUrl && (
+              <p className="text-[11px] font-mono text-amber-400">
+                Private LAN IP detected. Cloud backends (Render) cannot reach private LAN IPs directly: tunnel your phone camera via cloudflared or ngrok and paste the https://.../video URL above.
+              </p>
+            )}
           </div>
 
           {/* Video Player Box */}
           <div className="w-full aspect-video rounded-xl bg-black border border-white/10 relative overflow-hidden flex items-center justify-center">
             <img
-              src={`/api/v1/streams/${activeCameraId}/feed?t=${sessionTimestamp}`}
+              src={`${API_BASE_URL}/streams/${activeCameraId}/feed?t=${sessionTimestamp}`}
               alt="Live AI Annotated Camera Stream"
               className={`w-full h-full object-contain ${streamError ? "hidden" : "block"}`}
               onLoad={() => setStreamError(false)}
