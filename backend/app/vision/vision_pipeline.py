@@ -1,8 +1,12 @@
 import os
+import ssl
 import time
 import asyncio
 import math
+import urllib.request
+import certifi
 import cv2
+import numpy as np
 import threading
 import logging
 from typing import Optional, Dict, List, Tuple, Any
@@ -153,26 +157,155 @@ class VisionPipeline:
                 return [f"{clean}/video", f"{clean}/videofeed", clean]
         return [raw]
 
+    def _stream_http_mjpeg(self, url: str) -> bool:
+        """
+        Streams HTTP/HTTPS MJPEG (or single JPEG) using Python's TLS/socket stack
+        instead of OpenCV's FFmpeg HTTP client, avoiding 2s timeout aborts and
+        supporting ngrok-skip-browser-warning headers cleanly.
+        Returns True if at least one valid frame was decoded before disconnect.
+        """
+        got_frame = False
+        headers = {
+            "ngrok-skip-browser-warning": "true",
+            "User-Agent": "MetroSafety-Vision/1.0",
+        }
+        req = urllib.request.Request(url, headers=headers)
+        ssl_ctx = ssl.create_default_context(cafile=certifi.where()) if url.startswith("https://") else None
+
+        try:
+            with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as resp:
+                content_type = (resp.headers.get("Content-Type") or "").lower()
+                if "text/html" in content_type:
+                    logger.warning("Camera #%s received HTML instead of video from %s", self.camera_id, url)
+                    return False
+
+                # Parse multipart boundary if present so EXIF thumbnails never split a JPEG early
+                raw_ct = resp.headers.get("Content-Type") or ""
+                boundary = None
+                if "boundary=" in raw_ct.lower():
+                    b_part = raw_ct.split("boundary=", 1)[1].split(";", 1)[0].strip().strip('"')
+                    if b_part:
+                        boundary = (b_part if b_part.startswith("--") else f"--{b_part}").encode("ascii", errors="ignore")
+
+                buf = bytearray()
+                last_frame_ts = time.monotonic()
+
+                while self.is_running:
+                    chunk = resp.read(16384)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+
+                    if boundary:
+                        # Extract complete multipart JPEG frames cleanly using boundary markers
+                        while True:
+                            b_idx = buf.find(boundary)
+                            if b_idx == -1:
+                                if len(buf) > 2 * 1024 * 1024:
+                                    buf.clear()
+                                break
+                            next_b = buf.find(boundary, b_idx + len(boundary))
+                            if next_b == -1:
+                                if b_idx > 0:
+                                    del buf[:b_idx]
+                                break
+
+                            part = bytes(buf[b_idx + len(boundary) : next_b])
+                            del buf[:next_b]
+
+                            hdr_end = part.find(b"\r\n\r\n")
+                            if hdr_end == -1:
+                                continue
+                            payload = part[hdr_end + 4 :]
+                            soi = payload.find(b"\xff\xd8")
+                            if soi == -1:
+                                continue
+                            frame = cv2.imdecode(np.frombuffer(payload[soi:], dtype=np.uint8), cv2.IMREAD_COLOR)
+                            if frame is not None:
+                                got_frame = True
+                                last_frame_ts = time.monotonic()
+                                with self._frame_lock:
+                                    self.latest_frame = frame
+                    else:
+                        # Fallback SOI/EOI extraction for single-JPEG or boundary-less streams
+                        while True:
+                            start = buf.find(b"\xff\xd8")
+                            if start == -1:
+                                if len(buf) > 2:
+                                    del buf[:-2]
+                                break
+                            if start > 0:
+                                del buf[:start]
+                            end = buf.find(b"\xff\xd9", 2)
+                            if end == -1:
+                                if len(buf) > 2 * 1024 * 1024:
+                                    buf.clear()
+                                break
+
+                            jpg_bytes = bytes(buf[: end + 2])
+                            del buf[: end + 2]
+
+                            frame = cv2.imdecode(np.frombuffer(jpg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+                            if frame is not None:
+                                got_frame = True
+                                last_frame_ts = time.monotonic()
+                                with self._frame_lock:
+                                    self.latest_frame = frame
+
+                    if (time.monotonic() - last_frame_ts) > 10.0:
+                        logger.warning("Camera #%s HTTP MJPEG stalled >10s on %s, reconnecting...", self.camera_id, url)
+                        break
+
+                    # If endpoint serves a single JPEG (e.g. /shot.jpg), re-poll cleanly
+                    if "image/jpeg" in content_type and "multipart" not in content_type and got_frame:
+                        break
+        except Exception as e:
+            logger.warning("Camera #%s HTTP MJPEG read error on %s: %s", self.camera_id, url, e)
+
+        return got_frame
+
     def _grab_frames_loop(self):
-        """Continuously grabs only the latest frame from the video source, preventing OpenCV buffer lag."""
-        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
-            "timeout;3000000|stimeout;3000000|headers;ngrok-skip-browser-warning: true\r\n"
-        )
+        """Continuously grabs only the latest frame from the video source, preventing buffer lag."""
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "timeout;10000000|stimeout;10000000"
         candidates = self._get_candidate_sources()
         cap = None
         current_candidate_idx = 0
         consecutive_read_failures = 0
 
         while self.is_running:
+            source = candidates[current_candidate_idx % len(candidates)]
+            source_str = str(source)
+            is_http_mjpeg = (
+                (source_str.startswith("http://") or source_str.startswith("https://"))
+                and not source_str.lower().endswith((".mp4", ".avi", ".mkv", ".mov"))
+            )
+
+            if is_http_mjpeg:
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    cap = None
+                logger.info("Camera #%s connecting via HTTP MJPEG stream: %s", self.camera_id, source)
+                had_frames = self._stream_http_mjpeg(source_str)
+                if not self.is_running:
+                    break
+                if not had_frames:
+                    current_candidate_idx += 1
+                    time.sleep(1.0)
+                else:
+                    time.sleep(0.05)
+                continue
+
             if cap is None or not cap.isOpened():
-                source = candidates[current_candidate_idx % len(candidates)]
                 logger.info("Camera #%s connecting to video source: %s", self.camera_id, source)
                 try:
-                    cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG if str(source).startswith("http") else cv2.CAP_ANY)
+                    cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG if source_str.startswith(("http", "rtsp")) else cv2.CAP_ANY)
                     try:
                         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                        cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 2500)
-                        cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 2500)
+                        cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 8000)
+                        cap.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 8000)
                     except Exception:
                         pass
                 except Exception as e:
@@ -185,12 +318,11 @@ class VisionPipeline:
             ret, frame = cap.read()
             if not ret or frame is None:
                 consecutive_read_failures += 1
-                # If stream fails repeatedly (~2 seconds without frame), release and retry / cycle candidate
                 if consecutive_read_failures >= 20:
                     logger.warning(
                         "Camera #%s read failed repeatedly on %s, attempting reconnect...",
                         self.camera_id,
-                        candidates[current_candidate_idx % len(candidates)]
+                        source
                     )
                     try:
                         cap.release()
