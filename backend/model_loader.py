@@ -16,12 +16,11 @@ BASE_DIR = Path(__file__).resolve().parent
 def _resolve_onnx_or_download(
     local_rel_path: str,
     hf_filename: str,
-    fallback_name: str,
 ) -> Path:
     """
     1. Checks local weights directory first.
     2. If missing and HF_REPO_ID is set, downloads from Hugging Face Hub into HF cache.
-    3. Otherwise falls back to default Ultralytics model name.
+    3. Otherwise raises a clear RuntimeError explaining HF_REPO_ID is required.
     """
     local_path = BASE_DIR / local_rel_path
     if local_path.is_file() and local_path.stat().st_size > 0:
@@ -41,8 +40,10 @@ def _resolve_onnx_or_download(
         logger.info("Downloaded %s from Hugging Face Hub (%s@%s)", hf_filename, repo_id, revision)
         return Path(downloaded_path)
 
-    logger.warning("Local weights %s not found and HF_REPO_ID not set; falling back to %s", local_rel_path, fallback_name)
-    return Path(fallback_name)
+    raise RuntimeError(
+        f"ONNX model '{hf_filename}' not found locally at '{local_path}' and HF_REPO_ID is not set. "
+        "Set HF_REPO_ID=<username>/<repo> (and HF_TOKEN if private) in your Render Environment Variables."
+    )
 
 
 def download_models() -> Dict[str, Path]:
@@ -50,12 +51,10 @@ def download_models() -> Dict[str, Path]:
     crowd_model_path = _resolve_onnx_or_download(
         local_rel_path="ml/crowd_detection/weights/Crowd.onnx",
         hf_filename="crowd_detection/Crowd.onnx",
-        fallback_name="yolov8n.pt",
     )
     pose_model_path = _resolve_onnx_or_download(
         local_rel_path="ml/fall_pose/weights/pose.onnx",
         hf_filename="fall_pose/pose.onnx",
-        fallback_name="yolov8n-pose.pt",
     )
     return {
         "crowd_detection": crowd_model_path,
