@@ -155,7 +155,9 @@ class VisionPipeline:
 
     def _grab_frames_loop(self):
         """Continuously grabs only the latest frame from the video source, preventing OpenCV buffer lag."""
-        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "timeout;2000000|stimeout;2000000"
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
+            "timeout;3000000|stimeout;3000000|headers;ngrok-skip-browser-warning: true\r\n"
+        )
         candidates = self._get_candidate_sources()
         cap = None
         current_candidate_idx = 0
@@ -544,12 +546,11 @@ class VisionPipeline:
             
             # Diagnostic guidance
             cv2.putText(img, "DIAGNOSTIC STATUS & HOW TO CONNECT:", (40, 175), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1, cv2.LINE_AA)
-            cv2.putText(img, "* If your phone displays '192.0.0.4':", (40, 205), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (100, 180, 240), 1, cv2.LINE_AA)
-            cv2.putText(img, "  This means the phone is on cellular mobile data, which PC cannot reach.", (40, 228), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
-            cv2.putText(img, "  Fix: Turn OFF mobile data on phone, turn ON Wi-Fi, and connect to same Wi-Fi.", (40, 250), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
-            cv2.putText(img, "  Then restart server in IP Webcam - it will show 192.168.1.X:8080.", (40, 272), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
-            cv2.putText(img, "* Alternate: Turn on Phone Mobile Hotspot, connect PC to it, then use the IP.", (40, 310), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (240, 180, 100), 1, cv2.LINE_AA)
-            cv2.putText(img, "* Or click 'Webcam (0)' in the console toolbar to use PC camera.", (40, 345), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (140, 140, 140), 1, cv2.LINE_AA)
+            cv2.putText(img, "* Cloud Deployment (Render): Private LAN IPs cannot be reached directly.", (40, 205), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (100, 180, 240), 1, cv2.LINE_AA)
+            cv2.putText(img, "  Run: cloudflared tunnel --url http://<PHONE_IP>:8080", (40, 228), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
+            cv2.putText(img, "  Paste the https://...trycloudflare.com/video URL and click Connect.", (40, 250), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
+            cv2.putText(img, "* Local Dev: Ensure phone and PC share the same Wi-Fi/hotspot.", (40, 290), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (240, 180, 100), 1, cv2.LINE_AA)
+            cv2.putText(img, "* Or click 'Webcam (0)' in the console toolbar to use local camera.", (40, 325), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (140, 140, 140), 1, cv2.LINE_AA)
             
             ret, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
             return buf.tobytes() if ret else None
