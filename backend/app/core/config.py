@@ -170,7 +170,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("CAMERA_DEFAULT_CAPACITY", "camera.default.capacity")
     )
     camera_auto_start: bool = Field(
-        default=True,
+        default=False,
         validation_alias=AliasChoices("CAMERA_AUTO_START", "camera.auto_start")
     )
     hf_repo_id: str = Field(
