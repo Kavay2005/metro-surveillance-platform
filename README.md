@@ -266,7 +266,13 @@ Because Render runs outside your home/station Wi-Fi, it cannot reach private LAN
    https://bright-river-stone-owl.trycloudflare.com/video
    ```
 4. Open your **Cloudflare Pages** dashboard (`https://your-app.pages.dev`), sign in, navigate to **Zones**, paste that `https://.../video` URL into **TUNNEL / SOURCE URL**, and click **Connect**.
-   - Render starts `cv2.VideoCapture("https://.../video")`, runs detection/tracking, and streams the annotated MJPEG feed and WebSocket alerts back to your browser — no Render redeploy needed when your temporary tunnel URL changes.
+   - Render starts streaming from `https://.../video`, runs detection/tracking, and streams the annotated MJPEG feed and WebSocket alerts back to your browser — no Render redeploy needed when your temporary tunnel URL changes.
+
+#### Render Free Tier Optimizations (512 MB RAM / 0.1 CPU)
+To keep live IP camera inference stable inside Render's 512 MB RAM and 0.1 CPU limits:
+- **2-Model ONNX Pipeline**: ByteTrack tracking runs directly on `pose.onnx` (`self.pose_model.track(...)`) alongside `Crowd.onnx`, eliminating the redundant `yolov8n.pt` model and saving ~150-200 MB RAM.
+- **640px Frame Downscaling**: Incoming HTTP MJPEG / RTSP frames (such as 1080p phone streams) are automatically downscaled to a max width of `640px` before inference.
+- **CPU Thread Caps**: `backend/main.py` sets `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` before loading ML libraries, and `_inference_loop` throttles frames to prevent CPU starvation of FastAPI `/health` checks.
 
 ### Camera Stream Sources
 Set `camera.default.url` in `backend/resources/application.properties` (or pass a URL via the Live Stream console):

@@ -1,4 +1,5 @@
 import os
+import gc
 import ssl
 import time
 import asyncio
@@ -11,7 +12,6 @@ import threading
 import logging
 from typing import Optional, Dict, List, Tuple, Any
 from datetime import datetime, timezone
-from ultralytics import YOLO
 
 from app.core.config import settings
 from app.core.database import get_db_connection
@@ -65,6 +65,7 @@ class VisionPipeline:
         self.is_running = False
         self.latest_frame: Optional[Any] = None
         self.latest_annotated_frame: Optional[bytes] = None
+        self.last_error: Optional[str] = None
         self._frame_lock = threading.Lock()
         self._capture_thread: Optional[threading.Thread] = None
         self._inference_thread: Optional[threading.Thread] = None
@@ -96,7 +97,6 @@ class VisionPipeline:
             raise RuntimeError("Startup models not loaded into VisionPipeline")
 
         self.crowd_model = self._preloaded_models["crowd_detection"]
-        self.person_model = YOLO("yolov8n.pt", task="detect")
         self.pose_model = self._preloaded_models["fall_pose"]
 
         # Resolve tracker path
@@ -137,7 +137,18 @@ class VisionPipeline:
             logger.error("Error cleaning fall tracks on stop: %s", e)
 
         self.fall_detector.reset_all()
+        gc.collect()
         logger.info("VisionPipeline stopped for camera %s", self.camera_id)
+
+    @staticmethod
+    def _downscale_frame(frame: np.ndarray, max_width: int = 640) -> np.ndarray:
+        """Downscales oversized frames (e.g. 1080p mobile streams) to cap RAM and CPU usage."""
+        h, w = frame.shape[:2]
+        if w <= max_width:
+            return frame
+        scale = max_width / float(w)
+        new_h = max(1, int(round(h * scale)))
+        return cv2.resize(frame, (max_width, new_h), interpolation=cv2.INTER_AREA)
 
     def _get_candidate_sources(self) -> List[Any]:
         raw = str(self.camera_url).strip()
@@ -176,6 +187,7 @@ class VisionPipeline:
             with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as resp:
                 content_type = (resp.headers.get("Content-Type") or "").lower()
                 if "text/html" in content_type:
+                    self.last_error = "Received HTML page instead of MJPEG video stream"
                     logger.warning("Camera #%s received HTML instead of video from %s", self.camera_id, url)
                     return False
 
@@ -223,7 +235,9 @@ class VisionPipeline:
                             frame = cv2.imdecode(np.frombuffer(payload[soi:], dtype=np.uint8), cv2.IMREAD_COLOR)
                             if frame is not None:
                                 got_frame = True
+                                self.last_error = None
                                 last_frame_ts = time.monotonic()
+                                frame = self._downscale_frame(frame)
                                 with self._frame_lock:
                                     self.latest_frame = frame
                     else:
@@ -248,11 +262,14 @@ class VisionPipeline:
                             frame = cv2.imdecode(np.frombuffer(jpg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
                             if frame is not None:
                                 got_frame = True
+                                self.last_error = None
                                 last_frame_ts = time.monotonic()
+                                frame = self._downscale_frame(frame)
                                 with self._frame_lock:
                                     self.latest_frame = frame
 
                     if (time.monotonic() - last_frame_ts) > 10.0:
+                        self.last_error = "HTTP MJPEG stream stalled (>10s), reconnecting..."
                         logger.warning("Camera #%s HTTP MJPEG stalled >10s on %s, reconnecting...", self.camera_id, url)
                         break
 
@@ -260,6 +277,7 @@ class VisionPipeline:
                     if "image/jpeg" in content_type and "multipart" not in content_type and got_frame:
                         break
         except Exception as e:
+            self.last_error = f"Stream error: {str(e)[:80]}"
             logger.warning("Camera #%s HTTP MJPEG read error on %s: %s", self.camera_id, url, e)
 
         return got_frame
@@ -309,6 +327,7 @@ class VisionPipeline:
                     except Exception:
                         pass
                 except Exception as e:
+                    self.last_error = f"Capture open error: {str(e)[:80]}"
                     logger.warning("Error opening camera source %s: %s", source, e)
                     cap = None
                     time.sleep(1.0)
@@ -319,6 +338,7 @@ class VisionPipeline:
             if not ret or frame is None:
                 consecutive_read_failures += 1
                 if consecutive_read_failures >= 20:
+                    self.last_error = "Video read failed repeatedly, reconnecting..."
                     logger.warning(
                         "Camera #%s read failed repeatedly on %s, attempting reconnect...",
                         self.camera_id,
@@ -337,6 +357,8 @@ class VisionPipeline:
                 continue
 
             consecutive_read_failures = 0
+            self.last_error = None
+            frame = self._downscale_frame(frame)
             with self._frame_lock:
                 self.latest_frame = frame
             time.sleep(0.01)
@@ -366,36 +388,48 @@ class VisionPipeline:
             annotated_frame = frame.copy()
 
             try:
-                # 1. ByteTrack Person Tracking (Class 0: person in COCO)
-                track_results = self.person_model.track(
+                # 1. Single-pass ByteTrack + Pose & Fall Detection using ONNX pose_model
+                track_results = self.pose_model.track(
                     source=frame,
                     persist=True,
-                    classes=[0],
                     conf=settings.ml_confidence_threshold,
                     tracker=self.tracker_config,
+                    imgsz=640,
                     verbose=False
                 )
 
                 tracked_persons = []
                 if track_results and len(track_results) > 0 and track_results[0].boxes is not None:
                     boxes = track_results[0].boxes
+                    p_kpts = None
+                    if hasattr(track_results[0], "keypoints") and track_results[0].keypoints is not None:
+                        try:
+                            p_kpts = track_results[0].keypoints.data.cpu().numpy()
+                        except Exception:
+                            p_kpts = None
+
                     for idx, box in enumerate(boxes):
                         track_id = int(box.id[0]) if (box.id is not None and len(box.id) > 0) else (idx + 1)
                         xyxy = box.xyxy[0].cpu().numpy().tolist()
                         conf = float(box.conf[0].cpu().numpy())
+                        p_cls = int(box.cls[0]) if box.cls is not None else 1
+                        kpts = p_kpts[idx] if (p_kpts is not None and idx < len(p_kpts)) else None
                         tracked_persons.append({
                             "track_id": track_id,
                             "bbox": (xyxy[0], xyxy[1], xyxy[2], xyxy[3]),
-                            "conf": conf
+                            "conf": conf,
+                            "keypoints": kpts,
+                            "is_fall": (p_cls == 0),  # pose.onnx class 0 is 'Fall'
                         })
 
-                # Also detect crowd heads using specialized Crowd.pt model
+                # 2. Detect crowd heads using specialized Crowd ONNX model
                 head_count = 0
                 head_boxes = []
                 try:
                     crowd_results = self.crowd_model(
                         source=frame,
                         conf=settings.ml_confidence_threshold,
+                        imgsz=640,
                         verbose=False
                     )
                     if crowd_results and len(crowd_results) > 0 and crowd_results[0].boxes is not None:
@@ -419,53 +453,15 @@ class VisionPipeline:
                     self.person_count, self.area_sq_meters
                 )
 
-                # 2. Pose & Fall Detection on frame
-                pose_results = self.pose_model(
-                    source=frame,
-                    conf=settings.ml_confidence_threshold,
-                    verbose=False
-                )
-
-                detected_poses = []
-                if pose_results and len(pose_results) > 0:
-                    p_boxes = pose_results[0].boxes
-                    p_kpts = None
-                    if hasattr(pose_results[0], 'keypoints') and pose_results[0].keypoints is not None:
-                        try:
-                            p_kpts = pose_results[0].keypoints.data.cpu().numpy()
-                        except Exception:
-                            p_kpts = None
-
-                    if p_boxes is not None and len(p_boxes) > 0:
-                        for idx, p_box in enumerate(p_boxes):
-                            pxyxy = p_box.xyxy[0].cpu().numpy().tolist()
-                            p_cls = int(p_box.cls[0]) if p_box.cls is not None else 1
-                            kpts = p_kpts[idx] if (p_kpts is not None and idx < len(p_kpts)) else None
-                            detected_poses.append({
-                                "bbox": (pxyxy[0], pxyxy[1], pxyxy[2], pxyxy[3]),
-                                "keypoints": kpts,
-                                "is_fall": (p_cls == 0) # pose.pt class 0 is 'Fall'
-                            })
-
-                # 3. Match Pose & Fall Evaluations to Tracked Persons via IoU
+                # 3. Evaluate Fall Detections for Tracked Persons
                 active_falls = 0
                 track_evaluations = []
 
                 for person in tracked_persons:
                     t_id = person["track_id"]
                     t_box = person["bbox"]
-
-                    matched_kpts = None
-                    model_is_fall = False
-                    best_iou = 0.35
-
-                    for pose in detected_poses:
-                        iou = compute_iou(t_box, pose["bbox"])
-                        if iou > best_iou:
-                            best_iou = iou
-                            matched_kpts = pose["keypoints"]
-                            if pose.get("is_fall"):
-                                model_is_fall = True
+                    matched_kpts = person.get("keypoints")
+                    model_is_fall = bool(person.get("is_fall", False))
 
                     rule_status, conf = self.fall_detector.classify_person_fall(
                         track_id=t_id,
@@ -585,9 +581,9 @@ class VisionPipeline:
             if success:
                 self.latest_annotated_frame = buffer.tobytes()
 
-            # Throttle slightly if needed to target ~25 FPS
+            # Throttle inference loop to avoid saturating low-CPU environments (e.g. Render 0.1 CPU)
             time_spent = time.time() - t0
-            sleep_needed = max(0.005, (1.0 / 25.0) - time_spent)
+            sleep_needed = max(0.05, 0.15 - time_spent)
             time.sleep(sleep_needed)
 
     def _draw_overlays(self, frame: Any, evaluations: List[Dict[str, Any]]):
@@ -683,6 +679,8 @@ class VisionPipeline:
             cv2.putText(img, "  Paste the https://...trycloudflare.com/video URL and click Connect.", (40, 250), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
             cv2.putText(img, "* Local Dev: Ensure phone and PC share the same Wi-Fi/hotspot.", (40, 290), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (240, 180, 100), 1, cv2.LINE_AA)
             cv2.putText(img, "* Or click 'Webcam (0)' in the console toolbar to use local camera.", (40, 325), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (140, 140, 140), 1, cv2.LINE_AA)
+            if self.last_error:
+                cv2.putText(img, f"LAST ERROR: {self.last_error[:88]}", (40, 365), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (60, 80, 230), 1, cv2.LINE_AA)
             
             ret, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
             return buf.tobytes() if ret else None
