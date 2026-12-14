@@ -5,6 +5,17 @@ import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
 import { setCredentials } from "../slices/authSlice";
 import { CustomButton } from "../components/CustomButton";
 import { CustomIcon } from "../components/CustomIcon";
+import { API_BASE_URL } from "../utils/constants";
+
+function formatAuthError(err: any, fallback: string): string {
+  if (err?.status === "FETCH_ERROR") {
+    return `Cannot reach backend server (${API_BASE_URL}). Ensure the backend server is running.`;
+  }
+  if (err?.data?.detail) return String(err.data.detail);
+  if (err?.data?.message) return String(err.data.message);
+  if (typeof err?.data === "string" && err.data.trim()) return err.data;
+  return fallback;
+}
 
 export interface LoginProps {
   className?: string;
@@ -87,11 +98,9 @@ export default function Login({ className = "" }: LoginProps) {
       }
     } catch (err: any) {
       console.error("Login failed:", err);
-      const detail =
-        err?.data?.detail ||
-        err?.data?.message ||
-        "Authentication failed. Please check your credentials.";
-      setErrorMessage(detail);
+      setErrorMessage(
+        formatAuthError(err, "Authentication failed. Please check your credentials.")
+      );
     }
   };
 
@@ -168,11 +177,9 @@ export default function Login({ className = "" }: LoginProps) {
       }
     } catch (err: any) {
       console.error("Registration failed:", err);
-      const detail =
-        err?.data?.detail ||
-        err?.data?.message ||
-        "Registration failed. User or email might already exist.";
-      setErrorMessage(detail);
+      setErrorMessage(
+        formatAuthError(err, "Registration failed. Please check your details and try again.")
+      );
     }
   };
 

@@ -349,8 +349,9 @@ def init_db():
                 except Exception as e:
                     logger.warning("Error executing DDL statement: %s (%s)", cleaned[:60], e)
 
-        # Ensure track_id, is_acknowledged, camera_url, is_streaming, area_sq_meters, head_count columns exist on pre-existing tables
+        # Ensure users.password_hash and telemetry/camera columns exist on pre-existing tables
         for alter_sql in [
+            "ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) NULL",
             "ALTER TABLE alerts ADD COLUMN track_id INT NULL",
             "ALTER TABLE alerts ADD COLUMN is_acknowledged INT NOT NULL DEFAULT 0",
             "ALTER TABLE cameras ADD COLUMN camera_url VARCHAR(255) NULL",
