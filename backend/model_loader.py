@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Dict
 from dotenv import load_dotenv
 from huggingface_hub import hf_hub_download
-from ultralytics import YOLO
+import onnxruntime as ort
 
 load_dotenv()
 
@@ -63,11 +63,25 @@ def download_models() -> Dict[str, Path]:
     }
 
 
-def load_models() -> Dict[str, YOLO]:
-    """Downloads (if needed) and loads both ONNX models into Ultralytics YOLO objects."""
+def load_models() -> Dict[str, ort.InferenceSession]:
+    """Downloads (if needed) and loads both ONNX models into low-memory ONNX Runtime sessions."""
     paths = download_models()
-    crowd_model = YOLO(str(paths["crowd_detection"]), task="detect")
-    pose_model = YOLO(str(paths["fall_pose"]), task="pose")
+    sess_opts = ort.SessionOptions()
+    sess_opts.enable_cpu_mem_arena = False
+    sess_opts.enable_mem_pattern = False
+    sess_opts.intra_op_num_threads = 1
+    sess_opts.inter_op_num_threads = 1
+
+    crowd_model = ort.InferenceSession(
+        str(paths["crowd_detection"]),
+        sess_options=sess_opts,
+        providers=["CPUExecutionProvider"],
+    )
+    pose_model = ort.InferenceSession(
+        str(paths["fall_pose"]),
+        sess_options=sess_opts,
+        providers=["CPUExecutionProvider"],
+    )
     return {
         "crowd_detection": crowd_model,
         "fall_pose": pose_model,

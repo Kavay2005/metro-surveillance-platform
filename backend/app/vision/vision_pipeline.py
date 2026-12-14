@@ -39,6 +39,61 @@ def compute_iou(box1: Tuple[float, float, float, float], box2: Tuple[float, floa
     union_area = area1 + area2 - inter_area
     return inter_area / max(1.0, union_area)
 
+
+class SimpleIoUTracker:
+    """Lightweight IoU multi-object tracker (zero PyTorch overhead)."""
+
+    def __init__(self, iou_threshold: float = 0.3, max_age: int = 15):
+        self.iou_threshold = iou_threshold
+        self.max_age = max_age
+        self.next_id = 1
+        self.tracks: Dict[int, Dict[str, Any]] = {}
+
+    def reset(self):
+        self.next_id = 1
+        self.tracks.clear()
+
+    def update(self, detections: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        matched_tracks = set()
+        results: List[Dict[str, Any]] = []
+
+        for det in detections:
+            best_tid = None
+            best_iou = self.iou_threshold
+            for tid, tinfo in self.tracks.items():
+                if tid in matched_tracks:
+                    continue
+                iou = compute_iou(det["bbox"], tinfo["bbox"])
+                if iou > best_iou:
+                    best_iou = iou
+                    best_tid = tid
+
+            if best_tid is not None:
+                matched_tracks.add(best_tid)
+                self.tracks[best_tid]["bbox"] = det["bbox"]
+                self.tracks[best_tid]["age"] = 0
+                tid = best_tid
+            else:
+                tid = self.next_id
+                self.next_id += 1
+                self.tracks[tid] = {"bbox": det["bbox"], "age": 0}
+                matched_tracks.add(tid)
+
+            item = dict(det)
+            item["track_id"] = tid
+            results.append(item)
+
+        stale = []
+        for tid, tinfo in self.tracks.items():
+            if tid not in matched_tracks:
+                tinfo["age"] += 1
+                if tinfo["age"] > self.max_age:
+                    stale.append(tid)
+        for tid in stale:
+            del self.tracks[tid]
+
+        return results
+
 class VisionPipeline:
     def __init__(
         self,
@@ -60,6 +115,7 @@ class VisionPipeline:
         )
         self.crowd_counter = CrowdCounter(default_area_sq_meters=area_sq_meters)
         self.camera_motion_compensator = CameraMotionCompensator()
+        self.tracker = SimpleIoUTracker()
 
         # State flags
         self.is_running = False
@@ -137,8 +193,111 @@ class VisionPipeline:
             logger.error("Error cleaning fall tracks on stop: %s", e)
 
         self.fall_detector.reset_all()
+        self.tracker.reset()
         gc.collect()
         logger.info("VisionPipeline stopped for camera %s", self.camera_id)
+
+    @staticmethod
+    def _letterbox(frame: np.ndarray, new_size: int = 640) -> Tuple[np.ndarray, float, float, float]:
+        """Resizes and pads a BGR frame to [1, 3, new_size, new_size] RGB float32 tensor."""
+        h, w = frame.shape[:2]
+        r = min(new_size / float(h), new_size / float(w))
+        new_unpad_w = int(round(w * r))
+        new_unpad_h = int(round(h * r))
+        dw = (new_size - new_unpad_w) / 2.0
+        dh = (new_size - new_unpad_h) / 2.0
+
+        resized = cv2.resize(frame, (new_unpad_w, new_unpad_h), interpolation=cv2.INTER_LINEAR)
+        top = int(round(dh - 0.1))
+        bottom = int(round(dh + 0.1))
+        left = int(round(dw - 0.1))
+        right = int(round(dw + 0.1))
+        padded = cv2.copyMakeBorder(resized, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114))
+
+        rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
+        tensor = np.ascontiguousarray(rgb.transpose(2, 0, 1), dtype=np.float32) / 255.0
+        return tensor[np.newaxis, ...], r, dw, dh
+
+    def _infer_pose(
+        self,
+        tensor: np.ndarray,
+        ratio: float,
+        dw: float,
+        dh: float,
+        orig_shape: Tuple[int, int],
+        conf_thresh: float,
+    ) -> List[Dict[str, Any]]:
+        """Runs YOLO11n-pose ONNX inference ([1, 33, 8400]) and decodes boxes, classes, and 9 keypoints."""
+        input_name = self.pose_model.get_inputs()[0].name
+        outputs = self.pose_model.run(None, {input_name: tensor})
+        preds = outputs[0][0].T  # (8400, 33)
+
+        class_scores = preds[:, 4:6]
+        cls_ids = np.argmax(class_scores, axis=1)
+        scores = class_scores[np.arange(len(preds)), cls_ids]
+        mask = scores >= conf_thresh
+        if not np.any(mask):
+            return []
+
+        preds = preds[mask]
+        scores = scores[mask]
+        cls_ids = cls_ids[mask]
+
+        cx, cy, bw, bh = preds[:, 0], preds[:, 1], preds[:, 2], preds[:, 3]
+        x1 = (cx - bw / 2.0 - dw) / ratio
+        y1 = (cy - bh / 2.0 - dh) / ratio
+        x2 = (cx + bw / 2.0 - dw) / ratio
+        y2 = (cy + bh / 2.0 - dh) / ratio
+
+        h_orig, w_orig = orig_shape
+        boxes_xywh = np.stack([x1, y1, x2 - x1, y2 - y1], axis=1).tolist()
+        indices = cv2.dnn.NMSBoxes(boxes_xywh, scores.tolist(), conf_thresh, 0.45)
+        if len(indices) == 0:
+            return []
+
+        detections: List[Dict[str, Any]] = []
+        for i in np.array(indices).flatten():
+            bx1 = float(max(0.0, min(w_orig, x1[i])))
+            by1 = float(max(0.0, min(h_orig, y1[i])))
+            bx2 = float(max(0.0, min(w_orig, x2[i])))
+            by2 = float(max(0.0, min(h_orig, y2[i])))
+
+            raw_kpts = preds[i, 6:].reshape(-1, 3).copy()
+            raw_kpts[:, 0] = (raw_kpts[:, 0] - dw) / ratio
+            raw_kpts[:, 1] = (raw_kpts[:, 1] - dh) / ratio
+
+            detections.append({
+                "bbox": (bx1, by1, bx2, by2),
+                "conf": float(scores[i]),
+                "keypoints": raw_kpts,
+                "is_fall": (int(cls_ids[i]) == 0),
+            })
+        return detections
+
+    def _infer_crowd(
+        self,
+        tensor: np.ndarray,
+        ratio: float,
+        dw: float,
+        dh: float,
+        orig_shape: Tuple[int, int],
+        conf_thresh: float,
+    ) -> List[List[float]]:
+        """Runs YOLOv10n end2end Crowd ONNX inference ([1, 300, 6]) and decodes head boxes."""
+        input_name = self.crowd_model.get_inputs()[0].name
+        outputs = self.crowd_model.run(None, {input_name: tensor})
+        preds = outputs[0][0]  # (300, 6): x1, y1, x2, y2, score, class_id
+        h_orig, w_orig = orig_shape
+        head_boxes: List[List[float]] = []
+        for row in preds:
+            if float(row[4]) < conf_thresh:
+                continue
+            bx1 = float(max(0.0, min(w_orig, (row[0] - dw) / ratio)))
+            by1 = float(max(0.0, min(h_orig, (row[1] - dh) / ratio)))
+            bx2 = float(max(0.0, min(w_orig, (row[2] - dw) / ratio)))
+            by2 = float(max(0.0, min(h_orig, (row[3] - dh) / ratio)))
+            head_boxes.append([bx1, by1, bx2, by2])
+        return head_boxes
 
     @staticmethod
     def _downscale_frame(frame: np.ndarray, max_width: int = 640) -> np.ndarray:
@@ -388,56 +547,24 @@ class VisionPipeline:
             annotated_frame = frame.copy()
 
             try:
-                # 1. Single-pass ByteTrack + Pose & Fall Detection using ONNX pose_model
-                track_results = self.pose_model.track(
-                    source=frame,
-                    persist=True,
-                    conf=settings.ml_confidence_threshold,
-                    tracker=self.tracker_config,
-                    imgsz=640,
-                    verbose=False
+                # 1. Shared 640x640 letterbox tensor for both ONNX Runtime models (zero PyTorch overhead)
+                tensor, ratio, dw, dh = self._letterbox(frame, new_size=640)
+                orig_shape = frame.shape[:2]
+
+                pose_detections = self._infer_pose(
+                    tensor, ratio, dw, dh, orig_shape, settings.ml_confidence_threshold
                 )
-
-                tracked_persons = []
-                if track_results and len(track_results) > 0 and track_results[0].boxes is not None:
-                    boxes = track_results[0].boxes
-                    p_kpts = None
-                    if hasattr(track_results[0], "keypoints") and track_results[0].keypoints is not None:
-                        try:
-                            p_kpts = track_results[0].keypoints.data.cpu().numpy()
-                        except Exception:
-                            p_kpts = None
-
-                    for idx, box in enumerate(boxes):
-                        track_id = int(box.id[0]) if (box.id is not None and len(box.id) > 0) else (idx + 1)
-                        xyxy = box.xyxy[0].cpu().numpy().tolist()
-                        conf = float(box.conf[0].cpu().numpy())
-                        p_cls = int(box.cls[0]) if box.cls is not None else 1
-                        kpts = p_kpts[idx] if (p_kpts is not None and idx < len(p_kpts)) else None
-                        tracked_persons.append({
-                            "track_id": track_id,
-                            "bbox": (xyxy[0], xyxy[1], xyxy[2], xyxy[3]),
-                            "conf": conf,
-                            "keypoints": kpts,
-                            "is_fall": (p_cls == 0),  # pose.onnx class 0 is 'Fall'
-                        })
+                tracked_persons = self.tracker.update(pose_detections)
 
                 # 2. Detect crowd heads using specialized Crowd ONNX model
-                head_count = 0
-                head_boxes = []
+                head_boxes: List[List[float]] = []
                 try:
-                    crowd_results = self.crowd_model(
-                        source=frame,
-                        conf=settings.ml_confidence_threshold,
-                        imgsz=640,
-                        verbose=False
+                    head_boxes = self._infer_crowd(
+                        tensor, ratio, dw, dh, orig_shape, settings.ml_confidence_threshold
                     )
-                    if crowd_results and len(crowd_results) > 0 and crowd_results[0].boxes is not None:
-                        head_count = len(crowd_results[0].boxes)
-                        for hb in crowd_results[0].boxes:
-                            head_boxes.append(hb.xyxy[0].cpu().numpy().tolist())
                 except Exception:
                     pass
+                head_count = len(head_boxes)
 
                 self.head_count = head_count
                 self.latest_head_boxes = head_boxes
