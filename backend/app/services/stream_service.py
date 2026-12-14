@@ -38,8 +38,9 @@ class StreamService:
             camera = cur.fetchone()
 
             if not camera:
-                # Auto-create camera if not exists
-                default_url = camera_url or settings.camera_default_url
+                default_url = (camera_url or settings.camera_default_url or "").strip()
+                if not default_url:
+                    raise ValueError("No camera URL provided. Paste your camera or tunnel URL and click Connect.")
                 cur.execute(
                     "INSERT INTO cameras (id, name, camera_url, zone_id, is_streaming) VALUES (?, ?, ?, 1, 1)",
                     (camera_id, f"IP Cam #{camera_id}", default_url)
@@ -47,7 +48,13 @@ class StreamService:
                 zone_id = 1
                 effective_url = default_url
             else:
-                effective_url = camera_url if (camera_url and camera_url.strip()) else (settings.camera_default_url or camera.get("camera_url") or "0")
+                effective_url = (
+                    camera_url.strip()
+                    if (camera_url and camera_url.strip())
+                    else (camera.get("camera_url") or settings.camera_default_url or "").strip()
+                )
+                if not effective_url:
+                    raise ValueError("No camera URL provided. Paste your camera or tunnel URL and click Connect.")
                 zone_id = camera.get("zone_id", 1) or 1
                 cur.execute("UPDATE cameras SET is_streaming = 1, camera_url = ? WHERE id = ?", (effective_url, camera_id))
 

@@ -25,7 +25,8 @@ export default function Zones() {
   // Active stream state (supports dynamic ngrok / cloudflared tunnel URLs)
   const [activeCameraId, setActiveCameraId] = useState<number>(1);
   const [sessionTimestamp, setSessionTimestamp] = useState<number>(Date.now());
-  const [streamError, setStreamError] = useState<boolean>(false);
+  const [streamError, setStreamError] = useState<boolean>(true);
+  const [feedRequested, setFeedRequested] = useState<boolean>(false);
   const [cameraUrlInput, setCameraUrlInput] = useState<string>(
     () => localStorage.getItem("metro_last_camera_url") || ""
   );
@@ -77,15 +78,6 @@ export default function Zones() {
     }
   };
 
-  React.useEffect(() => {
-    const saved = localStorage.getItem("metro_last_camera_url");
-    if (saved) return;
-    const currentCam = cameras.find((c) => c.id === activeCameraId);
-    if (currentCam && currentCam.camera_url) {
-      setCameraUrlInput(currentCam.camera_url);
-    }
-  }, [activeCameraId, cameras]);
-
   const isCloudDashboard =
     typeof window !== "undefined" &&
     window.location.hostname !== "localhost" &&
@@ -95,6 +87,23 @@ export default function Zones() {
     cameraUrlInput.trim()
   );
 
+  React.useEffect(() => {
+    const currentCam = cameras.find((c) => c.id === activeCameraId);
+    if (currentCam && (currentCam as any).is_streaming) {
+      setFeedRequested(true);
+      setStreamError(false);
+    }
+    const saved = localStorage.getItem("metro_last_camera_url");
+    if (saved) return;
+    if (currentCam && currentCam.camera_url) {
+      const url = currentCam.camera_url;
+      const isPrivate = /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.0\.0\.)/i.test(url);
+      if (!(isCloudDashboard && isPrivate)) {
+        setCameraUrlInput(url);
+      }
+    }
+  }, [activeCameraId, cameras, isCloudDashboard]);
+
   const handleConnectStreamUrl = async (overrideUrl?: string) => {
     const targetUrl = (overrideUrl !== undefined ? overrideUrl : cameraUrlInput).trim();
     if (!targetUrl) return;
@@ -102,6 +111,7 @@ export default function Zones() {
       setStreamFeedback("Connecting...");
       localStorage.setItem("metro_last_camera_url", targetUrl);
       await startStream({ cameraId: activeCameraId, cameraUrl: targetUrl }).unwrap();
+      setFeedRequested(true);
       setStreamError(false);
       setSessionTimestamp(Date.now());
       setStreamFeedback("Connected!");
@@ -114,6 +124,7 @@ export default function Zones() {
   };
 
   const handleReconnect = () => {
+    setFeedRequested(true);
     setStreamError(false);
     setSessionTimestamp(Date.now());
     refetchTelemetry();
@@ -262,15 +273,17 @@ export default function Zones() {
 
           {/* Video Player Box */}
           <div className="w-full aspect-video rounded-xl bg-black border border-white/10 relative overflow-hidden flex items-center justify-center">
-            <img
-              src={`${API_BASE_URL}/streams/${activeCameraId}/feed?t=${sessionTimestamp}`}
-              alt="Live AI Annotated Camera Stream"
-              className={`w-full h-full object-contain ${streamError ? "hidden" : "block"}`}
-              onLoad={() => setStreamError(false)}
-              onError={() => {
-                setStreamError(true);
-              }}
-            />
+            {feedRequested && (
+              <img
+                src={`${API_BASE_URL}/streams/${activeCameraId}/feed?t=${sessionTimestamp}`}
+                alt="Live AI Annotated Camera Stream"
+                className={`w-full h-full object-contain ${streamError ? "hidden" : "block"}`}
+                onLoad={() => setStreamError(false)}
+                onError={() => {
+                  setStreamError(true);
+                }}
+              />
+            )}
 
             {streamError && (
               <div className="text-center p-6 text-slate-400 max-w-md">

@@ -162,7 +162,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("camera.default.name", "CAMERA_DEFAULT_NAME")
     )
     camera_default_url: str = Field(
-        default="http://192.168.1.7:8080/video",
+        default="",
         validation_alias=AliasChoices("CAMERA_DEFAULT_URL", "camera.default.url")
     )
     camera_default_capacity: int = Field(

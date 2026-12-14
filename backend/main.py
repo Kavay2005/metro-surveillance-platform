@@ -83,19 +83,26 @@ def seed_initial_data():
                     (configured_name, configured_capacity, warn_thresh, crit_thresh)
                 )
 
-            # Ensure Camera #1 corresponds to the configured URL and name
-            cursor.execute("SELECT id FROM cameras WHERE id = 1")
+            # Ensure Camera #1 exists without forcing an unreachable LAN IP or active stream on boot
+            initial_streaming = 1 if (settings.camera_auto_start and configured_url) else 0
+            cursor.execute("SELECT id, camera_url FROM cameras WHERE id = 1")
             c = cursor.fetchone()
             if not c:
                 cursor.execute(
-                    "INSERT INTO cameras (id, camera_id, name, camera_url, zone_id, is_streaming, fps, status) VALUES (1, 'CAM-01', ?, ?, 1, 1, 25.0, 'online')",
-                    (configured_name, configured_url)
+                    "INSERT INTO cameras (id, camera_id, name, camera_url, zone_id, is_streaming, fps, status) VALUES (1, 'CAM-01', ?, ?, 1, ?, 25.0, 'online')",
+                    (configured_name, configured_url or "", initial_streaming)
                 )
             else:
-                cursor.execute(
-                    "UPDATE cameras SET name = ?, camera_url = ?, is_streaming = 1 WHERE id = 1",
-                    (configured_name, configured_url)
-                )
+                if configured_url:
+                    cursor.execute(
+                        "UPDATE cameras SET name = ?, camera_url = ?, is_streaming = ? WHERE id = 1",
+                        (configured_name, configured_url, initial_streaming)
+                    )
+                else:
+                    cursor.execute(
+                        "UPDATE cameras SET name = ?, is_streaming = ? WHERE id = 1",
+                        (configured_name, initial_streaming)
+                    )
         except Exception as e:
             logger.warning("Could not sync camera and zone with application properties: %s", e)
 

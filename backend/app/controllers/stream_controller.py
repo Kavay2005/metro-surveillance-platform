@@ -1,7 +1,7 @@
 import logging
 from typing import Optional
 from pydantic import BaseModel
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from app.services.stream_service import stream_service
 
@@ -23,6 +23,11 @@ def start_camera_stream(camera_id: int, req: Optional[StartStreamRequest] = None
             "camera_id": camera_id,
             "camera_url": pipeline.camera_url
         }
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
     except Exception as e:
         logger.error("Failed to start stream #%d: %s", camera_id, e)
         raise HTTPException(
@@ -50,12 +55,11 @@ def stop_camera_stream(camera_id: int):
 async def get_camera_feed(camera_id: int, t: Optional[str] = None):
     """
     Returns live multipart MJPEG video stream with bounding boxes, Track IDs,
-    pose skeletons, and industrial HUD overlay.
+    pose skeletons, and industrial HUD overlay. Does not auto-start an idle stream.
     """
     pipeline = stream_service.get_pipeline(camera_id)
     if not pipeline or not pipeline.is_running:
-        # Auto-start with default camera url if not running
-        pipeline = stream_service.start_stream(camera_id)
+        return Response(status_code=status.HTTP_404_NOT_FOUND)
 
     return StreamingResponse(
         pipeline.generate_mjpeg_frames(),
