@@ -4,7 +4,9 @@ import ssl
 import time
 import asyncio
 import math
+import base64
 import urllib.error
+import urllib.parse
 import urllib.request
 import certifi
 import cv2
@@ -355,8 +357,24 @@ class VisionPipeline:
         if settings.cf_access_client_id and settings.cf_access_client_secret:
             headers["CF-Access-Client-Id"] = settings.cf_access_client_id
             headers["CF-Access-Client-Secret"] = settings.cf_access_client_secret
-        req = urllib.request.Request(url, headers=headers)
-        ssl_ctx = ssl.create_default_context(cafile=certifi.where()) if url.startswith("https://") else None
+        # Extract embedded Basic Auth credentials (e.g. ngrok --basic-auth) for urllib.request
+        parsed = urllib.parse.urlsplit(url)
+        clean_url = url
+        if parsed.username is not None:
+            raw_user = urllib.parse.unquote(parsed.username)
+            raw_pass = urllib.parse.unquote(parsed.password or "")
+            token = base64.b64encode(f"{raw_user}:{raw_pass}".encode("utf-8")).decode("ascii")
+            headers["Authorization"] = f"Basic {token}"
+            host_port = parsed.hostname or ""
+            if ":" in host_port:
+                host_port = f"[{host_port}]"
+            if parsed.port is not None:
+                host_port = f"{host_port}:{parsed.port}"
+            clean_url = urllib.parse.urlunsplit(
+                (parsed.scheme, host_port, parsed.path, parsed.query, parsed.fragment)
+            )
+        req = urllib.request.Request(clean_url, headers=headers)
+        ssl_ctx = ssl.create_default_context(cafile=certifi.where()) if clean_url.startswith("https://") else None
 
         try:
             with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as resp:
