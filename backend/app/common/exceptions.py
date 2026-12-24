@@ -1,6 +1,9 @@
+import logging
 from datetime import datetime, timezone
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger("metro_platform.exceptions")
 
 class BaseDomainException(Exception):
     def __init__(self, message: str, status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR, details: any = None):
@@ -37,7 +40,22 @@ def setup_exception_handlers(app: FastAPI) -> None:
             content={
                 "status_code": exc.status_code,
                 "message": exc.message,
+                "detail": exc.message,
                 "error_details": exc.details,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception):
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        message = str(exc) if isinstance(exc, RuntimeError) else "Internal server error."
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "status_code": status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "message": message,
+                "detail": message,
                 "timestamp": datetime.now(timezone.utc).isoformat()
             }
         )

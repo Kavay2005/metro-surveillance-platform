@@ -160,7 +160,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("CORS_ORIGINS", "cors.allowed_origins")
     )
     cors_allowed_origin_regex: str = Field(
-        default=r"https://.*\.(pages\.dev|hf\.space)",
+        default=r"https://.*\.(pages\.dev|workers\.dev|hf\.space)",
         validation_alias=AliasChoices("CORS_ORIGIN_REGEX", "cors.allowed_origin_regex")
     )
 
