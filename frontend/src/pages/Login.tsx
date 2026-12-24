@@ -1,15 +1,21 @@
 import React, { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { useLoginMutation, useRegisterMutation } from "../api/authApi";
+import {
+  useLoginMutation,
+  useBootstrapAdminMutation,
+  useChangePasswordMutation,
+} from "../api/authApi";
 import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
-import { setCredentials } from "../slices/authSlice";
+import { setCredentials, logout } from "../slices/authSlice";
 import { CustomButton } from "../components/CustomButton";
 import { CustomIcon } from "../components/CustomIcon";
 import { API_BASE_URL } from "../utils/constants";
 
+type AuthMode = "signin" | "bootstrap" | "change";
+
 function formatAuthError(err: any, fallback: string): string {
   if (err?.status === "FETCH_ERROR") {
-    return `Cannot reach backend server (${API_BASE_URL}). Ensure the backend server is running.`;
+    return `Cannot reach backend server (${API_BASE_URL}). Check the Render service and API URL.`;
   }
   if (err?.data?.detail) return String(err.data.detail);
   if (err?.data?.message) return String(err.data.message);
@@ -26,444 +32,210 @@ export default function Login({ className = "" }: LoginProps) {
   const location = useLocation();
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
+  const storedUser = useAppSelector((state) => state.auth.user);
 
-  // Tab mode: "signin" | "signup"
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
-
-  // Sign In fields
+  const [authMode, setAuthMode] = useState<AuthMode>(
+    storedUser?.must_change_password ? "change" : "signin"
+  );
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-
-  // Sign Up fields
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [signupPassword, setSignupPassword] = useState("");
+  const [bootstrapEmail, setBootstrapEmail] = useState("");
+  const [bootstrapKey, setBootstrapKey] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const [login, { isLoading: isLoginLoading }] = useLoginMutation();
-  const [register, { isLoading: isRegisterLoading }] = useRegisterMutation();
-
-  const isSubmitting = isLoginLoading || isRegisterLoading;
-
-  // If already authenticated, redirect to target or home
+  const [bootstrapAdmin, { isLoading: isBootstrapLoading }] = useBootstrapAdminMutation();
+  const [changePassword, { isLoading: isPasswordChangeLoading }] = useChangePasswordMutation();
+  const isSubmitting = isLoginLoading || isBootstrapLoading || isPasswordChangeLoading;
   const from = (location.state as any)?.from?.pathname || "/";
+
   React.useEffect(() => {
-    if (isAuthenticated) {
+    if (!storedUser && authMode === "change") {
+      setAuthMode("signin");
+    }
+  }, [storedUser, authMode]);
+
+  React.useEffect(() => {
+    if (isAuthenticated && authMode !== "change" && !storedUser?.must_change_password) {
       navigate(from, { replace: true });
     }
-  }, [isAuthenticated, navigate, from]);
+  }, [isAuthenticated, authMode, storedUser, navigate, from]);
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleLoginSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
-
     const trimmed = identifier.trim();
     if (!trimmed || !password) {
-      setErrorMessage("Please enter your email/username and password.");
+      setErrorMessage("Enter your email/username and temporary or permanent password.");
       return;
     }
-
     try {
       const payload = trimmed.includes("@")
         ? { email: trimmed, password }
         : { username: trimmed, password };
-
       const result = await login(payload).unwrap();
-
-      if (result && result.token) {
-        const userProfile = result.user || {
-          id: 1,
-          username: trimmed,
-          email: trimmed.includes("@") ? trimmed : `${trimmed}@metrosafety.internal`,
-          role: "ADMIN",
-        };
-
-        dispatch(
-          setCredentials({
-            token: result.token,
-            user: userProfile,
-          })
-        );
-        navigate(from, { replace: true });
-      } else {
-        setErrorMessage(result?.message || "Invalid credentials. Please try again.");
+      if (!result?.token || !result?.user) {
+        setErrorMessage(result?.message || "Sign-in failed. Check your credentials.");
+        return;
       }
+      dispatch(setCredentials({ token: result.token, user: result.user }));
+      if (result.password_change_required || result.user.must_change_password) {
+        setAuthMode("change");
+        setPassword("");
+        setSuccessMessage("Temporary password verified. Set a permanent password to unlock the platform.");
+        return;
+      }
+      navigate(from, { replace: true });
     } catch (err: any) {
-      console.error("Login failed:", err);
-      setErrorMessage(
-        formatAuthError(err, "Authentication failed. Please check your credentials.")
-      );
+      setErrorMessage(formatAuthError(err, "Authentication failed. Check your credentials."));
     }
   };
 
-  const handleSignUpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleBootstrapSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
-
-    if (!email.trim() || !signupPassword) {
-      setErrorMessage("Email and password are required.");
+    if (!bootstrapEmail.trim() || !bootstrapKey.trim()) {
+      setErrorMessage("Enter the authorized administrator email and the one-time bootstrap key.");
       return;
     }
-
-    if (signupPassword.length < 6) {
-      setErrorMessage("Password must be at least 6 characters.");
-      return;
-    }
-
-    if (signupPassword !== confirmPassword) {
-      setErrorMessage("Passwords do not match. Please re-enter.");
-      return;
-    }
-
-    const calculatedUsername = username.trim() || email.trim().split("@")[0];
-
     try {
-      const payload = {
-        first_name: firstName.trim() || undefined,
-        last_name: lastName.trim() || undefined,
-        username: calculatedUsername,
-        email: email.trim(),
-        phone_number: phoneNumber.trim() || undefined,
-        password: signupPassword,
-        role: "OPERATOR",
-      };
-
-      const result = await register(payload).unwrap();
-
-      if (result && result.status === 201) {
-        if (result.token && result.user) {
-          // Auto-authenticate with the received session token
-          dispatch(
-            setCredentials({
-              token: result.token,
-              user: result.user,
-            })
-          );
-          navigate(from, { replace: true });
-          return;
-        }
-
-        // Fallback: switch to sign in and prompt user to login
-        setSuccessMessage("Account created successfully! Logging you in...");
-        const loginRes = await login({
-          email: email.trim(),
-          password: signupPassword,
-        }).unwrap();
-
-        if (loginRes?.token) {
-          dispatch(
-            setCredentials({
-              token: loginRes.token,
-              user: loginRes.user,
-            })
-          );
-          navigate(from, { replace: true });
-        } else {
-          setAuthMode("signin");
-          setIdentifier(email.trim());
-          setPassword(signupPassword);
-        }
-      } else {
-        setErrorMessage(result?.message || "Registration failed. Please check details.");
-      }
+      await bootstrapAdmin({ email: bootstrapEmail.trim(), bootstrapKey: bootstrapKey.trim() }).unwrap();
+      setIdentifier(bootstrapEmail.trim());
+      setPassword("");
+      setBootstrapKey("");
+      setAuthMode("signin");
+      setSuccessMessage("A temporary administrator password has been emailed. It expires within the configured period.");
     } catch (err: any) {
-      console.error("Registration failed:", err);
-      setErrorMessage(
-        formatAuthError(err, "Registration failed. Please check your details and try again.")
-      );
+      setErrorMessage(formatAuthError(err, "Could not send the administrator sign-in email."));
     }
+  };
+
+  const handleChangePassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    if (newPassword.length < 12) {
+      setErrorMessage("Choose a permanent password with at least 12 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMessage("The new passwords do not match.");
+      return;
+    }
+    try {
+      const result = await changePassword({ newPassword }).unwrap();
+      if (!result?.token || !result?.user) {
+        setErrorMessage("The password was changed, but the server did not return a new session. Sign in again.");
+        return;
+      }
+      dispatch(setCredentials({ token: result.token, user: result.user }));
+      navigate(from, { replace: true });
+    } catch (err: any) {
+      setErrorMessage(formatAuthError(err, "Could not update the password."));
+    }
+  };
+
+  const switchMode = (mode: AuthMode) => {
+    setAuthMode(mode);
+    setErrorMessage(null);
+    setSuccessMessage(null);
   };
 
   return (
     <div className={`min-h-[85vh] flex items-center justify-center py-10 px-4 sm:px-6 lg:px-8 ${className}`}>
       <div className="w-full max-w-lg space-y-6">
-        {/* Brand Header */}
         <div className="text-center">
-          <div className="mx-auto w-16 h-16 rounded-2xl bg-blue-600/15 border border-blue-500/30 flex items-center justify-center shadow-[0_0_30px_rgba(59,130,246,0.3)] mb-4 p-2.5">
+          <div className="mx-auto w-16 h-16 rounded-2xl bg-blue-600/15 border border-blue-500/30 flex items-center justify-center mb-4 p-2.5">
             <img src="/metro_safety_icon.svg" alt="Metro Safety" className="w-full h-full object-contain" />
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold font-display text-white tracking-tight">
             Metro <span className="text-blue-400">Safety</span>
           </h1>
-          <p className="mt-2 text-xs sm:text-sm text-slate-400">
-            Station Operations Console & Safety Intelligence
-          </p>
+          <p className="mt-2 text-xs sm:text-sm text-slate-400">Station Operations Console & Safety Intelligence</p>
         </div>
 
-        {/* Card Container */}
-        <div className="rounded-3xl bg-[#0F172A]/85 border border-white/10 p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
-          {/* Auth Mode Toggle Tabs */}
-          <div className="flex rounded-2xl bg-slate-900/90 p-1 mb-6 border border-white/5">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode("signin");
-                setErrorMessage(null);
-                setSuccessMessage(null);
-              }}
-              className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                authMode === "signin"
-                  ? "bg-blue-600 text-white shadow-lg shadow-blue-600/30"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <CustomIcon name="user" size={14} />
-              <span>Sign In</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode("signup");
-                setErrorMessage(null);
-                setSuccessMessage(null);
-              }}
-              className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                authMode === "signup"
-                  ? "bg-blue-600 text-white shadow-lg shadow-blue-600/30"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <CustomIcon name="user_plus" size={14} />
-              <span>First Time / Sign Up</span>
-            </button>
-          </div>
-
-          {/* Feedback Notices */}
-          {errorMessage && (
-            <div className="mb-5 rounded-xl bg-red-950/70 border border-red-500/40 p-3.5 flex items-start gap-2.5 text-xs text-red-200">
-              <CustomIcon name="alert_triangle" size={16} className="text-red-400 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
+        <div className="rounded-3xl bg-[#0F172A]/85 border border-white/10 p-6 sm:p-8">
+          {authMode !== "change" && (
+            <div className="flex rounded-2xl bg-slate-900/90 p-1 mb-6 border border-white/5">
+              <button type="button" onClick={() => switchMode("signin")} className={`flex-1 py-2 text-xs font-semibold rounded-xl ${authMode === "signin" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}>
+                <CustomIcon name="user" size={14} /> <span className="ml-1">Sign In</span>
+              </button>
+              <button type="button" onClick={() => switchMode("bootstrap")} className={`flex-1 py-2 text-xs font-semibold rounded-xl ${authMode === "bootstrap" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}>
+                <CustomIcon name="mail" size={14} /> <span className="ml-1">First-time Admin</span>
+              </button>
             </div>
           )}
 
-          {successMessage && (
-            <div className="mb-5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 p-3.5 flex items-start gap-2.5 text-xs text-emerald-200">
-              <CustomIcon name="check_circle" size={16} className="text-emerald-400 shrink-0 mt-0.5" />
-              <span>{successMessage}</span>
-            </div>
-          )}
+          {errorMessage && <div role="alert" className="mb-5 rounded-xl bg-red-950/70 border border-red-500/40 p-3.5 text-xs text-red-200">{errorMessage}</div>}
+          {successMessage && <div role="status" className="mb-5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 p-3.5 text-xs text-emerald-200">{successMessage}</div>}
 
-          {/* SIGN IN FORM */}
-          {authMode === "signin" ? (
+          {authMode === "signin" && (
             <form className="space-y-4" onSubmit={handleLoginSubmit}>
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300">
-                  Email or Username
-                </label>
-                <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                    <CustomIcon name="user" size={16} />
-                  </div>
-                  <input
-                    type="text"
-                    autoComplete="username"
-                    required
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="admin@metrosafety.internal or username"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                  />
-                </div>
+                <label className="block text-xs font-semibold text-slate-300">Email or Username</label>
+                <input type="text" autoComplete="username" required value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder="admin@example.com" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/10 text-sm text-white focus:outline-none focus:border-blue-500" />
               </div>
-
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300">
-                  Password
-                </label>
-                <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                    <CustomIcon name="lock" size={16} />
-                  </div>
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full pl-10 pr-10 py-2.5 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-white transition-colors cursor-pointer"
-                    tabIndex={-1}
-                  >
-                    <CustomIcon name={showPassword ? "eye_off" : "eye"} size={16} />
-                  </button>
+                <label className="block text-xs font-semibold text-slate-300">Password</label>
+                <div className="flex rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500">
+                  <input type={showPassword ? "text" : "password"} autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password from your email" className="w-full px-3.5 py-2.5 bg-transparent text-sm text-white focus:outline-none" />
+                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="px-3 text-slate-400" aria-label={showPassword ? "Hide password" : "Show password"}><CustomIcon name={showPassword ? "eye_off" : "eye"} size={16} /></button>
                 </div>
               </div>
-
-              <div className="pt-2">
-                <CustomButton
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  className="w-full justify-center"
-                  loading={isSubmitting}
-                >
-                  Sign In to Console
-                </CustomButton>
-              </div>
+              <CustomButton type="submit" variant="primary" size="md" className="w-full justify-center" loading={isSubmitting}>Sign In to Console</CustomButton>
             </form>
-          ) : (
-            /* SIGN UP FORM */
-            <form className="space-y-4" onSubmit={handleSignUpSubmit}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    First Name
-                  </label>
-                  <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                    <input
-                      type="text"
-                      value={firstName}
-                      onChange={(e) => setFirstName(e.target.value)}
-                      placeholder="Jane"
-                      className="w-full px-3.5 py-2 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
+          )}
 
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Last Name
-                  </label>
-                  <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                    <input
-                      type="text"
-                      value={lastName}
-                      onChange={(e) => setLastName(e.target.value)}
-                      placeholder="Doe"
-                      className="w-full px-3.5 py-2 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Username
-                  </label>
-                  <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                      <CustomIcon name="user" size={14} />
-                    </div>
-                    <input
-                      type="text"
-                      required
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="operator1"
-                      className="w-full pl-9 pr-3 py-2 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Phone Number
-                  </label>
-                  <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                      <CustomIcon name="phone" size={14} />
-                    </div>
-                    <input
-                      type="tel"
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="+1-555-0123"
-                      className="w-full pl-9 pr-3 py-2 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
+          {authMode === "bootstrap" && (
+            <form className="space-y-4" onSubmit={handleBootstrapSubmit}>
+              <p className="text-xs text-slate-400">This creates the first administrator account only. The temporary password is generated on the backend, stored as a bcrypt hash in TiDB, and delivered by email. The bootstrap key must be supplied by the deployment owner.</p>
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300">
-                  Email Address
-                </label>
-                <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                    <CustomIcon name="mail" size={14} />
-                  </div>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="operator@metro.internal"
-                    className="w-full pl-9 pr-3 py-2 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                  />
-                </div>
+                <label className="block text-xs font-semibold text-slate-300">Authorized Administrator Email</label>
+                <input type="email" required value={bootstrapEmail} onChange={(e) => setBootstrapEmail(e.target.value)} placeholder="admin@yourdomain.com" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/10 text-sm text-white focus:outline-none focus:border-blue-500" />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Password
-                  </label>
-                  <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      required
-                      value={signupPassword}
-                      onChange={(e) => setSignupPassword(e.target.value)}
-                      placeholder="Min 6 chars"
-                      className="w-full px-3.5 py-2 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Confirm Password
-                  </label>
-                  <div className="relative rounded-xl bg-slate-900/80 border border-white/10 focus-within:border-blue-500 transition-colors">
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Repeat password"
-                      className="w-full px-3.5 py-2 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">One-time Bootstrap Key</label>
+                <input type="password" autoComplete="off" required value={bootstrapKey} onChange={(e) => setBootstrapKey(e.target.value)} placeholder="Paste the key configured in Render" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/10 text-sm text-white focus:outline-none focus:border-blue-500" />
               </div>
+              <CustomButton type="submit" variant="primary" size="md" className="w-full justify-center" loading={isSubmitting}>Generate & Email Temporary Password</CustomButton>
+            </form>
+          )}
 
-              <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="flex items-center gap-1.5 hover:text-white transition-colors cursor-pointer"
-                >
-                  <CustomIcon name={showPassword ? "eye_off" : "eye"} size={14} />
-                  <span>{showPassword ? "Hide" : "Show"} passwords</span>
-                </button>
+          {authMode === "change" && (
+            <form className="space-y-4" onSubmit={handleChangePassword}>
+              <div>
+                <h2 className="text-lg font-bold text-white">Set a Permanent Password</h2>
+                <p className="mt-1 text-xs text-slate-400">The temporary password is restricted to this step. Choose a unique password with at least 12 characters.</p>
               </div>
-
-              <div className="pt-2">
-                <CustomButton
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  className="w-full justify-center"
-                  loading={isSubmitting}
-                >
-                  Create Account & Login
-                </CustomButton>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">New Password</label>
+                <input type="password" autoComplete="new-password" minLength={12} maxLength={72} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/10 text-sm text-white focus:outline-none focus:border-blue-500" />
               </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">Confirm New Password</label>
+                <input type="password" autoComplete="new-password" minLength={12} maxLength={72} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-white/10 text-sm text-white focus:outline-none focus:border-blue-500" />
+              </div>
+              <CustomButton type="submit" variant="primary" size="md" className="w-full justify-center" loading={isSubmitting}>Save Password & Continue</CustomButton>
+              <button
+                type="button"
+                onClick={() => {
+                  dispatch(logout());
+                  setNewPassword("");
+                  setConfirmPassword("");
+                  setErrorMessage(null);
+                  setSuccessMessage(null);
+                  setAuthMode("signin");
+                }}
+                className="w-full py-2 text-xs font-medium text-slate-400 hover:text-white transition-colors"
+              >
+                Sign out / Switch account
+              </button>
             </form>
           )}
         </div>

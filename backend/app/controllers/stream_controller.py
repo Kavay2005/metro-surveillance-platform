@@ -1,67 +1,80 @@
 import logging
 from typing import Optional
-from pydantic import BaseModel
-from fastapi import APIRouter, HTTPException, Response, status
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from app.core.security import create_stream_feed_ticket, verify_stream_feed_ticket
+from app.core.security_deps import get_current_user
 from app.services.stream_service import stream_service
 
 logger = logging.getLogger("metro_platform.stream_controller")
-
 router = APIRouter(prefix="/streams", tags=["Streams"])
+
 
 class StartStreamRequest(BaseModel):
     camera_url: Optional[str] = None
 
+
 @router.post("/{camera_id}/start", status_code=status.HTTP_200_OK)
-def start_camera_stream(camera_id: int, req: Optional[StartStreamRequest] = None):
-    url_override = req.camera_url if req else None
+def start_camera_stream(
+    camera_id: int,
+    req: Optional[StartStreamRequest] = None,
+    _current_user=Depends(get_current_user),
+):
     try:
-        pipeline = stream_service.start_stream(camera_id=camera_id, camera_url=url_override)
+        pipeline = stream_service.start_stream(
+            camera_id=camera_id,
+            camera_url=req.camera_url if req else None,
+        )
         return {
             "success": True,
-            "message": f"Camera stream #{camera_id} initialized and vision pipeline running",
+            "message": "Camera delivered a frame and the vision pipeline is running.",
             "camera_id": camera_id,
-            "camera_url": pipeline.camera_url
+            "source_configured": True,
+            "first_frame_received": pipeline.latest_frame is not None,
         }
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
-        )
-    except Exception as e:
-        logger.error("Failed to start stream #%d: %s", camera_id, e)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except RuntimeError as exc:
+        logger.error("Stream startup configuration error for camera #%d: %s", camera_id, exc)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Failed to start camera #%d.", camera_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Unable to start stream: {str(e)}"
-        )
+            detail="Unable to start the camera pipeline. Check the backend logs and /model-status.",
+        ) from exc
+
 
 @router.post("/{camera_id}/stop", status_code=status.HTTP_200_OK)
-def stop_camera_stream(camera_id: int):
+def stop_camera_stream(camera_id: int, _current_user=Depends(get_current_user)):
     try:
-        stream_service.stop_stream(camera_id=camera_id)
-        return {
-            "success": True,
-            "message": f"Stream #{camera_id} stopped. fall_tracks table reset.",
-            "camera_id": camera_id
-        }
-    except Exception as e:
-        logger.error("Failed to stop stream #%d: %s", camera_id, e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Unable to stop stream: {str(e)}"
-        )
+        stream_service.stop_stream(camera_id)
+        return {"success": True, "message": "Stream stopped.", "camera_id": camera_id}
+    except Exception as exc:
+        logger.exception("Failed to stop camera #%d.", camera_id)
+        raise HTTPException(status_code=500, detail="Unable to stop this stream.") from exc
+
+
+@router.post("/{camera_id}/feed-ticket", status_code=status.HTTP_200_OK)
+def issue_feed_ticket(camera_id: int, current_user=Depends(get_current_user)):
+    if not stream_service.is_streaming(camera_id):
+        raise HTTPException(status_code=409, detail="This camera is not streaming. Connect the source first.")
+    ticket = create_stream_feed_ticket(current_user["username"], camera_id)
+    return {"ticket": ticket, "expires_in_seconds": 90}
+
 
 @router.get("/{camera_id}/feed")
-async def get_camera_feed(camera_id: int, t: Optional[str] = None):
-    """
-    Returns live multipart MJPEG video stream with bounding boxes, Track IDs,
-    pose skeletons, and industrial HUD overlay. Does not auto-start an idle stream.
-    """
+async def get_camera_feed(camera_id: int, ticket: str = Query(..., min_length=20)):
+    if not verify_stream_feed_ticket(ticket, camera_id):
+        raise HTTPException(status_code=401, detail="The live-feed ticket is invalid or expired. Reconnect the feed.")
     pipeline = stream_service.get_pipeline(camera_id)
     if not pipeline or not pipeline.is_running:
-        return Response(status_code=status.HTTP_404_NOT_FOUND)
-
+        raise HTTPException(status_code=404, detail="Camera stream is not running.")
     return StreamingResponse(
         pipeline.generate_mjpeg_frames(),
-        media_type="multipart/x-mixed-replace; boundary=frame"
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
     )

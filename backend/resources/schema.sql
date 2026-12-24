@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     hashed_password TEXT,
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    password_expires_at TIMESTAMP NULL,
     full_name TEXT NOT NULL DEFAULT 'Metro Operator',
     role TEXT NOT NULL DEFAULT 'OPERATOR',
     phone_number TEXT,

@@ -11,13 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from model_loader import load_models
 from app.core.config import settings
-from app.core.database import init_db, get_db_connection, clear_all_stream_data, close_db_pool, get_pool_stats
-from app.core.security import get_password_hash
+from app.core.database import init_db, get_db_connection, close_db_pool, get_pool_stats
 from app.common.exceptions import setup_exception_handlers
-from app.repositories.user_repository import UserRepository
-from app.repositories.zone_repository import ZoneRepository
-from app.repositories.camera_repository import CameraRepository
-from app.repositories.alert_repository import AlertRepository
 from app.controllers import (
     auth_controller,
     zone_controller,
@@ -37,84 +32,69 @@ logging.basicConfig(
 logger = logging.getLogger("metro_platform.main")
 
 def seed_initial_data():
-    """Initializes tables and seeds default admin, zones, and cameras using parameterized Raw SQL."""
+    """Initialize schema and non-destructive baseline rows; never reset cloud data."""
     init_db()
-    # Remove stale/test stream data from previous runs as requested
-    clear_all_stream_data()
     with get_db_connection() as conn:
         cursor = conn.cursor()
-        user_repo = UserRepository(cursor)
-        zone_repo = ZoneRepository(cursor)
-        camera_repo = CameraRepository(cursor)
+        is_mysql = bool(getattr(conn, "_is_mysql", False))
 
-        # 1. Seed Default Admin User
-        admin_user = user_repo.find_by_username("admin")
-        if not admin_user:
-            logger.info("Seeding default administrator credentials...")
-            user_repo.create({
-                "first_name": "Metro",
-                "last_name": "Administrator",
-                "username": "admin",
-                "email": "admin@metrosafety.internal",
-                "hashed_password": get_password_hash("admin123"),
-                "phone_number": "+1-555-0199",
-                "role": "ADMIN",
-                "is_active": True
-            })
+        # Backward-compatible migration for existing TiDB/SQLite databases.
+        for statement in (
+            "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE users ADD COLUMN password_expires_at TIMESTAMP NULL",
+        ):
+            try:
+                cursor.execute(statement)
+            except Exception as exc:
+                message = str(exc).lower()
+                if "duplicate column" not in message and "1060" not in message:
+                    raise
+        if is_mysql:
+            # Coalesce legacy NULL values before enforcing NOT NULL + TEXT for AES-GCM ciphertext.
+            cursor.execute("UPDATE cameras SET camera_url = '' WHERE camera_url IS NULL")
+            cursor.execute("UPDATE crowd_density SET camera_url = '' WHERE camera_url IS NULL")
+            cursor.execute("ALTER TABLE cameras MODIFY COLUMN camera_url TEXT NOT NULL")
+            cursor.execute("ALTER TABLE crowd_density MODIFY COLUMN camera_url TEXT NOT NULL")
 
-        # 2. Seed / Sync Camera Zone Entry matching configured camera URL and user-defined name
-        configured_url = settings.camera_default_url
+        # Retire the old public default account. It must never remain usable.
+        cursor.execute(
+            "UPDATE users SET is_active = 0 WHERE username = 'admin' "
+            "AND email = 'admin@metrosafety.internal'"
+        )
+        # Pipelines are in-process and do not survive a Render restart.
+        cursor.execute("UPDATE cameras SET is_streaming = 0, status = 'offline'")
+
         configured_name = settings.camera_default_name
         configured_capacity = settings.camera_default_capacity
-        warn_thresh = int(configured_capacity * 0.70)
-        crit_thresh = int(configured_capacity * 0.90)
+        warning = int(configured_capacity * 0.70)
+        critical = int(configured_capacity * 0.90)
 
-        try:
-            # Clean up dummy fake mock zones and cameras
-            cursor.execute("DELETE FROM cameras WHERE id > 1")
-            cursor.execute("DELETE FROM zones WHERE id > 1")
+        cursor.execute("SELECT id FROM zones WHERE id = 1")
+        if not cursor.fetchone():
+            cursor.execute(
+                "INSERT INTO zones (id, name, code, capacity, warning_threshold, "
+                "critical_threshold, current_occupancy, density_level, area_sq_meters) "
+                "VALUES (1, ?, 'CAM-01', ?, ?, ?, 0, 'normal', 50.0)",
+                (configured_name, configured_capacity, warning, critical),
+            )
 
-            # Ensure Zone #1 corresponds to the configured camera stream
-            cursor.execute("SELECT id FROM zones WHERE id = 1")
-            z = cursor.fetchone()
-            if not z:
-                cursor.execute(
-                    "INSERT INTO zones (id, name, code, capacity, warning_threshold, critical_threshold, current_occupancy, density_level, area_sq_meters) VALUES (1, ?, 'CAM-01', ?, ?, ?, 0, 'normal', 50.0)",
-                    (configured_name, configured_capacity, warn_thresh, crit_thresh)
-                )
-            else:
-                cursor.execute(
-                    "UPDATE zones SET name = ?, capacity = ?, warning_threshold = ?, critical_threshold = ? WHERE id = 1",
-                    (configured_name, configured_capacity, warn_thresh, crit_thresh)
-                )
-
-            # Ensure Camera #1 exists without forcing an unreachable LAN IP or active stream on boot
-            initial_streaming = 1 if (settings.camera_auto_start and configured_url) else 0
-            cursor.execute("SELECT id, camera_url FROM cameras WHERE id = 1")
-            c = cursor.fetchone()
-            if not c:
-                cursor.execute(
-                    "INSERT INTO cameras (id, camera_id, name, camera_url, zone_id, is_streaming, fps, status) VALUES (1, 'CAM-01', ?, ?, 1, ?, 25.0, 'online')",
-                    (configured_name, configured_url or "", initial_streaming)
-                )
-            else:
-                if configured_url:
-                    cursor.execute(
-                        "UPDATE cameras SET name = ?, camera_url = ?, is_streaming = ? WHERE id = 1",
-                        (configured_name, configured_url, initial_streaming)
-                    )
-                else:
-                    cursor.execute(
-                        "UPDATE cameras SET name = ?, is_streaming = ? WHERE id = 1",
-                        (configured_name, initial_streaming)
-                    )
-        except Exception as e:
-            logger.warning("Could not sync camera and zone with application properties: %s", e)
-
-
+        cursor.execute("SELECT id FROM cameras WHERE id = 1")
+        if not cursor.fetchone():
+            cursor.execute(
+                "INSERT INTO cameras (id, camera_id, name, camera_url, zone_id, is_streaming, fps, status) "
+                "VALUES (1, 'CAM-01', ?, '', 1, 0, 25.0, 'offline')",
+                (configured_name,),
+            )
+        else:
+            # Preserve configured source URLs and all additional camera records.
+            cursor.execute(
+                "UPDATE cameras SET is_streaming = 0, status = 'offline' WHERE id = 1"
+            )
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not settings.jwt_secret or len(settings.jwt_secret) < 32:
+        raise RuntimeError("SECRET_KEY must be configured in Render (minimum 32 characters).")
     logger.info("Starting %s v%s...", settings.app_name, settings.app_version)
     app.state.models = load_models()
     stream_service.set_models(app.state.models)
@@ -123,7 +103,7 @@ async def lifespan(app: FastAPI):
     if settings.camera_auto_start:
         try:
             pipeline = stream_service.start_stream(camera_id=1)
-            logger.info("Vision pipeline auto-started on backend for Camera #1 (source: %s)", pipeline.camera_url)
+            logger.info("Vision pipeline auto-started on backend for Camera #1.")
         except Exception as e:
             logger.warning("Could not auto-start stream #1 on boot: %s", e)
     else:
@@ -148,7 +128,7 @@ app.add_middleware(
     allow_origin_regex=settings.cors_allowed_origin_regex or None,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With", "X-Admin-Bootstrap-Key"],
 )
 
 # Setup Global Domain Exception Handlers

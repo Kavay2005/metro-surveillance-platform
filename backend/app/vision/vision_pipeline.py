@@ -4,6 +4,7 @@ import ssl
 import time
 import asyncio
 import math
+import urllib.error
 import urllib.request
 import certifi
 import cv2
@@ -172,7 +173,18 @@ class VisionPipeline:
         # Start background inference loop
         self._inference_thread = threading.Thread(target=self._inference_loop, daemon=True)
         self._inference_thread.start()
-        logger.info("VisionPipeline started for camera %s (url: %s)", self.camera_id, self.camera_url)
+        logger.info("VisionPipeline capture and inference threads started for camera #%s.", self.camera_id)
+
+    def wait_for_first_frame(self, timeout_seconds: float = 25.0) -> bool:
+        """Wait until the camera source has supplied a decodable frame."""
+        deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+        while self.is_running and time.monotonic() < deadline:
+            with self._frame_lock:
+                if self.latest_frame is not None:
+                    return True
+            time.sleep(0.1)
+        with self._frame_lock:
+            return self.latest_frame is not None
 
     def stop(self):
         self.is_running = False
@@ -339,6 +351,10 @@ class VisionPipeline:
             "ngrok-skip-browser-warning": "true",
             "User-Agent": "MetroSafety-Vision/1.0",
         }
+        # Cloudflare Access service tokens stay on the backend and are never sent to the browser.
+        if settings.cf_access_client_id and settings.cf_access_client_secret:
+            headers["CF-Access-Client-Id"] = settings.cf_access_client_id
+            headers["CF-Access-Client-Secret"] = settings.cf_access_client_secret
         req = urllib.request.Request(url, headers=headers)
         ssl_ctx = ssl.create_default_context(cafile=certifi.where()) if url.startswith("https://") else None
 
@@ -347,7 +363,7 @@ class VisionPipeline:
                 content_type = (resp.headers.get("Content-Type") or "").lower()
                 if "text/html" in content_type:
                     self.last_error = "Received HTML page instead of MJPEG video stream"
-                    logger.warning("Camera #%s received HTML instead of video from %s", self.camera_id, url)
+                    logger.warning("Camera #%s received HTML instead of video; check the tunnel path and Access policy.", self.camera_id)
                     return False
 
                 # Parse multipart boundary if present so EXIF thumbnails never split a JPEG early
@@ -429,15 +445,18 @@ class VisionPipeline:
 
                     if (time.monotonic() - last_frame_ts) > 10.0:
                         self.last_error = "HTTP MJPEG stream stalled (>10s), reconnecting..."
-                        logger.warning("Camera #%s HTTP MJPEG stalled >10s on %s, reconnecting...", self.camera_id, url)
+                        logger.warning("Camera #%s HTTP MJPEG stalled for more than 10 seconds; reconnecting.", self.camera_id)
                         break
 
                     # If endpoint serves a single JPEG (e.g. /shot.jpg), re-poll cleanly
                     if "image/jpeg" in content_type and "multipart" not in content_type and got_frame:
                         break
+        except urllib.error.HTTPError as e:
+            self.last_error = f"Stream error (HTTP {e.code}). Check the source URL and tunnel access policy."
+            logger.warning("Camera #%s HTTP MJPEG returned HTTP %s.", self.camera_id, e.code)
         except Exception as e:
-            self.last_error = f"Stream error: {str(e)[:80]}"
-            logger.warning("Camera #%s HTTP MJPEG read error on %s: %s", self.camera_id, url, e)
+            self.last_error = f"Stream error ({type(e).__name__}). Check the source URL and tunnel access policy."
+            logger.warning("Camera #%s HTTP MJPEG read failed (%s).", self.camera_id, type(e).__name__)
 
         return got_frame
 
@@ -464,7 +483,7 @@ class VisionPipeline:
                     except Exception:
                         pass
                     cap = None
-                logger.info("Camera #%s connecting via HTTP MJPEG stream: %s", self.camera_id, source)
+                logger.info("Camera #%s connecting via HTTP MJPEG.", self.camera_id)
                 had_frames = self._stream_http_mjpeg(source_str)
                 if not self.is_running:
                     break
@@ -476,7 +495,7 @@ class VisionPipeline:
                 continue
 
             if cap is None or not cap.isOpened():
-                logger.info("Camera #%s connecting to video source: %s", self.camera_id, source)
+                logger.info("Camera #%s opening its configured video source.", self.camera_id)
                 try:
                     cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG if source_str.startswith(("http", "rtsp")) else cv2.CAP_ANY)
                     try:
@@ -486,8 +505,8 @@ class VisionPipeline:
                     except Exception:
                         pass
                 except Exception as e:
-                    self.last_error = f"Capture open error: {str(e)[:80]}"
-                    logger.warning("Error opening camera source %s: %s", source, e)
+                    self.last_error = f"Capture open error ({type(e).__name__}). Check the camera source."
+                    logger.warning("Camera #%s source open failed (%s).", self.camera_id, type(e).__name__)
                     cap = None
                     time.sleep(1.0)
                     current_candidate_idx += 1
@@ -661,7 +680,7 @@ class VisionPipeline:
                         # Upsert live crowd density immediately with head_count
                         telemetry_repo.upsert_crowd_density(
                             camera_id=self.camera_id,
-                            camera_url=str(self.camera_url),
+                            camera_url="[encrypted]",
                             zone_id=self.zone_id,
                             person_count=self.person_count,
                             density_value=self.density_value,
@@ -796,7 +815,7 @@ class VisionPipeline:
             # CAD-style frame border
             cv2.rectangle(img, (20, 20), (834, 460), (46, 42, 38), 1)
             cv2.putText(img, f"METRO DEFENSE INTELLIGENCE - CAMERA #{self.camera_id}", (40, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (237, 237, 236), 1, cv2.LINE_AA)
-            cv2.putText(img, f"TARGET SOURCE: {self.camera_url}", (40, 88), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (166, 161, 155), 1, cv2.LINE_AA)
+            cv2.putText(img, "TARGET SOURCE: [PROTECTED CAMERA SOURCE]", (40, 88), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (166, 161, 155), 1, cv2.LINE_AA)
             cv2.putText(img, "[CONNECTING TO VIDEO STREAM...]", (40, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (31, 78, 217), 2, cv2.LINE_AA)
             
             # Diagnostic guidance

@@ -32,11 +32,11 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DB_DRIVER", "db.driver")
     )
     db_url: str = Field(
-        default="mysql://root:Rcc#121@127.0.0.1:3306/metro_safety",
+        default="",
         validation_alias=AliasChoices("DB_URL", "DATABASE_URL", "db.url")
     )
     db_host: str = Field(
-        default="127.0.0.1",
+        default="",
         validation_alias=AliasChoices("DB_HOST", "TIDB_HOST", "db.host")
     )
     db_port: int = Field(
@@ -44,11 +44,11 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DB_PORT", "TIDB_PORT", "db.port")
     )
     db_user: str = Field(
-        default="root",
+        default="",
         validation_alias=AliasChoices("DB_USER", "TIDB_USER", "db.user")
     )
     db_password: str = Field(
-        default="Rcc#121",
+        default="",
         validation_alias=AliasChoices("DB_PASSWORD", "TIDB_PASSWORD", "db.password")
     )
     db_name: str = Field(
@@ -87,10 +87,58 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("DB_TLS_CA", "db.tls_ca")
     )
+    db_allow_sqlite_fallback: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("DB_ALLOW_SQLITE_FALLBACK", "db.allow_sqlite_fallback")
+    )
+
+    # Live camera access and storage protection
+    camera_config_encryption_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("CAMERA_CONFIG_ENCRYPTION_KEY", "camera.config_encryption_key")
+    )
+    allow_private_camera_sources: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("ALLOW_PRIVATE_CAMERA_SOURCES", "camera.allow_private_sources")
+    )
+    stream_start_timeout_seconds: int = Field(
+        default=25,
+        validation_alias=AliasChoices("STREAM_START_TIMEOUT_SECONDS", "camera.start_timeout_seconds")
+    )
+    cf_access_client_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("CF_ACCESS_CLIENT_ID", "cloudflare.access_client_id")
+    )
+    cf_access_client_secret: str = Field(
+        default="",
+        validation_alias=AliasChoices("CF_ACCESS_CLIENT_SECRET", "cloudflare.access_client_secret")
+    )
+
+    # Initial administrator delivery through Resend
+    resend_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("RESEND_API_KEY", "resend.api_key")
+    )
+    resend_from_email: str = Field(
+        default="Metro Platform <onboarding@resend.dev>",
+        validation_alias=AliasChoices("RESEND_FROM_EMAIL", "resend.from_email")
+    )
+    initial_admin_email: str = Field(
+        default="",
+        validation_alias=AliasChoices("INITIAL_ADMIN_EMAIL", "auth.initial_admin_email")
+    )
+    initial_admin_bootstrap_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("INITIAL_ADMIN_BOOTSTRAP_KEY", "auth.initial_admin_bootstrap_key")
+    )
+    initial_admin_temp_password_hours: int = Field(
+        default=24,
+        validation_alias=AliasChoices("INITIAL_ADMIN_TEMP_PASSWORD_HOURS", "auth.initial_admin_temp_password_hours")
+    )
 
     # Security & JWT Configuration
     jwt_secret: str = Field(
-        default="metro-platform-super-secure-production-jwt-secret-key-2026-xyz",
+        default="",
         validation_alias=AliasChoices("SECRET_KEY", "security.jwt.secret", "jwt.secret")
     )
     jwt_algorithm: str = Field(

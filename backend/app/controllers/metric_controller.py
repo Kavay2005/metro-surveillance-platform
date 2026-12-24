@@ -4,7 +4,7 @@ from app.services.metric_service import MetricService
 from app.dto.metric_dto import MetricDto, MetricCreateRequest, PlatformMetricsSummaryDto
 from app.core.security_deps import get_current_user
 
-router = APIRouter(prefix="/metrics", tags=["Metrics"])
+router = APIRouter(prefix="/metrics", tags=["Metrics"], dependencies=[Depends(get_current_user)])
 
 @router.get("/summary", response_model=PlatformMetricsSummaryDto, status_code=status.HTTP_200_OK)
 def get_metrics_summary(metric_service: MetricService = Depends()):

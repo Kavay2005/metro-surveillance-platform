@@ -4,6 +4,7 @@ import { useGetZonesQuery, useUpdateZoneThresholdsMutation } from "../api/zoneAp
 import { useGetCamerasQuery } from "../api/cameraApi";
 import {
   useStartStreamMutation,
+  useCreateFeedTicketMutation,
   useGetLiveTelemetryQuery,
 } from "../api/streamApi";
 
@@ -27,11 +28,13 @@ export default function Zones() {
   const [sessionTimestamp, setSessionTimestamp] = useState<number>(Date.now());
   const [streamError, setStreamError] = useState<boolean>(true);
   const [feedRequested, setFeedRequested] = useState<boolean>(false);
-  const [cameraUrlInput, setCameraUrlInput] = useState<string>(
-    () => localStorage.getItem("metro_last_camera_url") || ""
-  );
+  const [feedTicket, setFeedTicket] = useState<string | null>(null);
+  const activeTicketCameraRef = React.useRef<number | null>(null);
+  const feedTicketRef = React.useRef<string | null>(null);
+  const [cameraUrlInput, setCameraUrlInput] = useState<string>("");
   const [streamFeedback, setStreamFeedback] = useState<string | null>(null);
   const [startStream, { isLoading: isStartingStream }] = useStartStreamMutation();
+  const [createFeedTicket] = useCreateFeedTicketMutation();
 
   // 5-Second Real-Time Polling Queries
   const { data: telemetry, refetch: refetchTelemetry } = useGetLiveTelemetryQuery(activeCameraId, {
@@ -88,46 +91,78 @@ export default function Zones() {
   );
 
   React.useEffect(() => {
+    let cancelled = false;
     const currentCam = cameras.find((c) => c.id === activeCameraId);
-    if (currentCam && (currentCam as any).is_streaming) {
-      setFeedRequested(true);
-      setStreamError(false);
+    const isStreaming = Boolean(currentCam && (currentCam as any).is_streaming);
+
+    if (
+      activeTicketCameraRef.current === activeCameraId &&
+      feedTicketRef.current &&
+      isStreaming
+    ) {
+      return;
     }
-    const saved = localStorage.getItem("metro_last_camera_url");
-    if (saved) return;
-    if (currentCam && currentCam.camera_url) {
-      const url = currentCam.camera_url;
-      const isPrivate = /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.0\.0\.)/i.test(url);
-      if (!(isCloudDashboard && isPrivate)) {
-        setCameraUrlInput(url);
-      }
+
+    if (activeTicketCameraRef.current !== activeCameraId || !isStreaming) {
+      activeTicketCameraRef.current = null;
+      feedTicketRef.current = null;
+      setFeedTicket(null);
+      setFeedRequested(false);
+      setStreamError(true);
     }
-  }, [activeCameraId, cameras, isCloudDashboard]);
+
+    if (isStreaming) {
+      createFeedTicket({ cameraId: activeCameraId }).unwrap()
+        .then((result: any) => {
+          if (!cancelled && result?.ticket) {
+            activeTicketCameraRef.current = activeCameraId;
+            feedTicketRef.current = result.ticket;
+            setFeedTicket(result.ticket);
+            setFeedRequested(true);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setStreamError(true);
+        });
+    }
+    return () => { cancelled = true; };
+  }, [activeCameraId, cameras, createFeedTicket]);
 
   const handleConnectStreamUrl = async (overrideUrl?: string) => {
     const targetUrl = (overrideUrl !== undefined ? overrideUrl : cameraUrlInput).trim();
-    if (!targetUrl) return;
     try {
       setStreamFeedback("Connecting...");
-      localStorage.setItem("metro_last_camera_url", targetUrl);
-      await startStream({ cameraId: activeCameraId, cameraUrl: targetUrl }).unwrap();
+      await startStream({ cameraId: activeCameraId, cameraUrl: targetUrl || undefined }).unwrap();
+      const ticket = await createFeedTicket({ cameraId: activeCameraId }).unwrap();
+      activeTicketCameraRef.current = activeCameraId;
+      feedTicketRef.current = ticket.ticket;
+      setFeedTicket(ticket.ticket);
       setFeedRequested(true);
-      setStreamError(false);
+      setStreamError(true);
       setSessionTimestamp(Date.now());
       setStreamFeedback("Connected!");
       refetchTelemetry();
       setTimeout(() => setStreamFeedback(null), 3000);
     } catch (err: any) {
-      setStreamFeedback("Failed to connect");
-      setTimeout(() => setStreamFeedback(null), 3500);
+      setStreamFeedback(err?.data?.detail || "Failed to connect. Check the source URL and Render logs.");
+      setTimeout(() => setStreamFeedback(null), 6000);
     }
   };
 
-  const handleReconnect = () => {
-    setFeedRequested(true);
-    setStreamError(false);
-    setSessionTimestamp(Date.now());
-    refetchTelemetry();
+  const handleReconnect = async () => {
+    try {
+      const ticket = await createFeedTicket({ cameraId: activeCameraId }).unwrap();
+      activeTicketCameraRef.current = activeCameraId;
+      feedTicketRef.current = ticket.ticket;
+      setFeedTicket(ticket.ticket);
+      setFeedRequested(true);
+      setStreamError(true);
+      setSessionTimestamp(Date.now());
+      refetchTelemetry();
+    } catch (err: any) {
+      setStreamError(true);
+      setStreamFeedback(err?.data?.detail || "Stream is not running. Click Connect first.");
+    }
   };
 
 
@@ -140,7 +175,7 @@ export default function Zones() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold font-display text-white tracking-tight">
-            Live Stream & Computer Vision Pipeline
+            24/7 STREAM
           </h1>
         </div>
 
@@ -240,10 +275,7 @@ export default function Zones() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setCameraUrlInput("0");
-                    handleConnectStreamUrl("0");
-                  }}
+                  onClick={() => { setCameraUrlInput("0"); handleConnectStreamUrl("0"); }}
                   className="px-2 py-1 text-[11px] font-mono rounded bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition-colors"
                   title="Connect Local Webcam (0)"
                 >
@@ -266,16 +298,16 @@ export default function Zones() {
             </div>
             {isCloudDashboard && isPrivateLanUrl && (
               <p className="text-[11px] font-mono text-amber-400">
-                Private LAN IP detected. Cloud backends (Render) cannot reach private LAN IPs directly: tunnel your phone camera via cloudflared or ngrok and paste the https://.../video URL above.
+                Private LAN IP detected. Render cannot reach this address directly. Run cloudflared on a device on the phone's Wi-Fi and paste its public HTTPS tunnel URL.
               </p>
             )}
           </div>
 
           {/* Video Player Box */}
           <div className="w-full aspect-video rounded-xl bg-black border border-white/10 relative overflow-hidden flex items-center justify-center">
-            {feedRequested && (
+            {feedRequested && feedTicket && (
               <img
-                src={`${API_BASE_URL}/streams/${activeCameraId}/feed?t=${sessionTimestamp}`}
+                src={`${API_BASE_URL}/streams/${activeCameraId}/feed?ticket=${encodeURIComponent(feedTicket)}&t=${sessionTimestamp}`}
                 alt="Live AI Annotated Camera Stream"
                 className={`w-full h-full object-contain ${streamError ? "hidden" : "block"}`}
                 onLoad={() => setStreamError(false)}
@@ -292,7 +324,7 @@ export default function Zones() {
                   Awaiting Backend Vision Stream (Camera #{activeCameraId})
                 </p>
                 <p className="text-xs text-slate-400 mt-1 mb-4">
-                  The feed is managed by the FastAPI backend pipeline. Ensure the backend server is running and your camera source (local webcam or localhost/IP) is accessible.
+                  The feed is managed by the FastAPI backend pipeline. The backend must be running and the phone source must be reachable from Render. Use a public Cloudflare Tunnel URL for a phone on a private Wi-Fi network.
                 </p>
                 <CustomButton
                   variant="primary"

@@ -4,7 +4,7 @@ from app.services.zone_service import ZoneService
 from app.dto.zone_dto import ZoneDto, ZoneCreateRequest, ZoneOccupancyUpdate
 from app.core.security_deps import get_current_user
 
-router = APIRouter(prefix="/zones", tags=["Zones"])
+router = APIRouter(prefix="/zones", tags=["Zones"], dependencies=[Depends(get_current_user)])
 
 @router.get("", response_model=List[ZoneDto], status_code=status.HTTP_200_OK)
 def get_zones(zone_service: ZoneService = Depends()):

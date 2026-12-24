@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useAppDispatch } from "./storeHooks";
+import { useAppDispatch, useAppSelector } from "./storeHooks";
 import { wsClient } from "../api/websocket";
 import { setWsConnected } from "../slices/uiSlice";
 import { setActiveCriticalAlert, openFallModal } from "../slices/alertSlice";
@@ -10,7 +10,17 @@ import { Alert } from "../types/alert";
 
 export function useWebSocket() {
   const dispatch = useAppDispatch();
+  const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
+  const token = useAppSelector((state) => state.auth.token);
   const { playFallSiren, playCrowdPulse } = useAlarmSound();
+
+  useEffect(() => {
+    if (isAuthenticated && token) {
+      wsClient.connect();
+    } else {
+      wsClient.disconnect();
+    }
+  }, [isAuthenticated, token]);
 
   useEffect(() => {
     // 1. Connection status sync

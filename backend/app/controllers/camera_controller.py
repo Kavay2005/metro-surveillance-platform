@@ -4,7 +4,7 @@ from app.services.camera_service import CameraService
 from app.dto.camera_dto import CameraDto, CameraCreateRequest
 from app.core.security_deps import get_current_user
 
-router = APIRouter(prefix="/cameras", tags=["Cameras"])
+router = APIRouter(prefix="/cameras", tags=["Cameras"], dependencies=[Depends(get_current_user)])
 
 @router.get("", response_model=List[CameraDto], status_code=status.HTTP_200_OK)
 def get_cameras(camera_service: CameraService = Depends()):

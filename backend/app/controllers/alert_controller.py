@@ -4,7 +4,7 @@ from app.services.alert_service import AlertService
 from app.dto.alert_dto import AlertDto, AlertCreateRequest, AlertAcknowledgeRequest
 from app.core.security_deps import get_current_user
 
-router = APIRouter(prefix="/alerts", tags=["Alerts"])
+router = APIRouter(prefix="/alerts", tags=["Alerts"], dependencies=[Depends(get_current_user)])
 
 @router.get("", response_model=List[AlertDto], status_code=status.HTTP_200_OK)
 def get_alerts(

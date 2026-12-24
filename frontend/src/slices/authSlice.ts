@@ -8,6 +8,7 @@ interface UserProfile {
   first_name?: string;
   last_name?: string;
   phone_number?: string;
+  must_change_password?: boolean;
 }
 
 interface AuthState {
@@ -30,7 +31,7 @@ const getStoredUser = (): UserProfile | null => {
 const initialState: AuthState = {
   user: getStoredUser(),
   token: localStorage.getItem("metro_token") || null,
-  isAuthenticated: Boolean(localStorage.getItem("metro_token")),
+  isAuthenticated: Boolean(localStorage.getItem("metro_token")) && !getStoredUser()?.must_change_password,
   isLoading: false,
   error: null,
 };
@@ -45,7 +46,7 @@ export const authSlice = createSlice({
     ) => {
       state.user = action.payload.user;
       state.token = action.payload.token;
-      state.isAuthenticated = true;
+      state.isAuthenticated = !action.payload.user.must_change_password;
       state.error = null;
       state.isLoading = false;
       localStorage.setItem("metro_token", action.payload.token);

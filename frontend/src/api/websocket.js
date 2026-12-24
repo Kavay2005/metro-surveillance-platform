@@ -7,6 +7,8 @@ class WebSocketClient {
     this.isConnecting = false;
     this.reconnectTimeout = null;
     this.isConnected = false;
+    this.intentionalClose = false;
+    this.failedAttempts = 0;
     this.connectionStateListeners = new Set();
   }
 
@@ -15,11 +17,26 @@ class WebSocketClient {
       return;
     }
 
+    const token = localStorage.getItem('metro_token');
+    if (!token) {
+      this.isConnecting = false;
+      this.isConnected = false;
+      this.notifyConnectionState(false);
+      return;
+    }
+
+    this.intentionalClose = false;
     this.isConnecting = true;
+    let wasOpened = false;
+    const separator = WS_BASE_URL.includes('?') ? '&' : '?';
+    const wsUrl = `${WS_BASE_URL}${separator}token=${encodeURIComponent(token)}`;
+
     try {
-      this.socket = new WebSocket(WS_BASE_URL);
+      this.socket = new WebSocket(wsUrl);
 
       this.socket.onopen = () => {
+        wasOpened = true;
+        this.failedAttempts = 0;
         this.isConnected = true;
         this.isConnecting = false;
         this.notifyConnectionState(true);
@@ -34,15 +51,28 @@ class WebSocketClient {
         }
       };
 
-      this.socket.onclose = () => {
+      this.socket.onclose = (event) => {
         this.isConnected = false;
         this.isConnecting = false;
+        this.socket = null;
         this.notifyConnectionState(false);
-        this.scheduleReconnect();
+
+        if (this.intentionalClose || event?.code === 1008 || !localStorage.getItem('metro_token')) {
+          return;
+        }
+        if (!wasOpened) {
+          this.failedAttempts += 1;
+          if (this.failedAttempts >= 3) {
+            return;
+          }
+          this.scheduleReconnect(3000 * (2 ** (this.failedAttempts - 1)));
+          return;
+        }
+        this.scheduleReconnect(3000);
       };
 
       this.socket.onerror = () => {
-        if (this.socket) {
+        if (this.socket && this.socket.readyState !== WebSocket.CLOSED) {
           this.socket.close();
         }
       };
@@ -50,20 +80,42 @@ class WebSocketClient {
       this.isConnected = false;
       this.isConnecting = false;
       this.notifyConnectionState(false);
-      this.scheduleReconnect();
+      if (!this.intentionalClose && localStorage.getItem('metro_token')) {
+        this.scheduleReconnect(3000);
+      }
     }
   }
 
-  scheduleReconnect() {
+  disconnect() {
+    this.intentionalClose = true;
+    this.failedAttempts = 0;
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
+    this.isConnected = false;
+    this.isConnecting = false;
+    if (this.socket) {
+      try {
+        this.socket.close(1000, 'Client disconnect');
+      } catch {
+        // ignore close errors
+      }
+      this.socket = null;
+    }
+    this.notifyConnectionState(false);
+  }
+
+  scheduleReconnect(delayMs = 3000) {
     if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
     this.reconnectTimeout = setTimeout(() => {
       this.connect();
-    }, 3000);
+    }, delayMs);
   }
 
   subscribe(listener) {
     this.listeners.add(listener);
-    if (!this.isConnected && !this.isConnecting) {
+    if (!this.isConnected && !this.isConnecting && localStorage.getItem('metro_token')) {
       this.connect();
     }
     return () => {

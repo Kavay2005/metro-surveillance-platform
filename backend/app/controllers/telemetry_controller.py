@@ -3,10 +3,11 @@ from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, Query, status
 from app.repositories.telemetry_repository import TelemetryRepository
 from app.services.stream_service import stream_service
+from app.core.security_deps import get_current_user
 
 logger = logging.getLogger("metro_platform.telemetry_controller")
 
-router = APIRouter(prefix="/telemetry", tags=["Telemetry"])
+router = APIRouter(prefix="/telemetry", tags=["Telemetry"], dependencies=[Depends(get_current_user)])
 
 def _enrich_with_live_pipeline(data: Dict[str, Any], camera_id: int) -> Dict[str, Any]:
     pipeline = stream_service.get_pipeline(camera_id)

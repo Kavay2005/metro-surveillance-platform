@@ -267,7 +267,10 @@ def get_db_connection():
         try:
             raw_conn, created_at = pool.acquire()
         except Exception as e:
-            logger.warning("Could not acquire MySQL connection from pool (%s), falling back to SQLite", e)
+            if not settings.db_allow_sqlite_fallback:
+                logger.exception("TiDB/MySQL connection failed and SQLite fallback is disabled.")
+                raise RuntimeError("Configured TiDB/MySQL database is unavailable; SQLite fallback is disabled.") from e
+            logger.warning("Could not acquire MySQL connection from pool (%s), falling back to local SQLite", e)
 
         if raw_conn is not None:
             wrapped_conn = UniversalConnection(raw_conn, is_mysql=True)
