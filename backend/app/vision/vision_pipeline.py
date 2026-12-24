@@ -854,18 +854,14 @@ class VisionPipeline:
     async def generate_mjpeg_frames(self):
         """Yields MJPEG stream chunks for multipart StreamingResponse non-blockingly."""
         while self.is_running:
-            if self.latest_annotated_frame is not None:
-                yield (
-                    b"--frame\r\n"
-                    b"Content-Type: image/jpeg\r\n\r\n" + self.latest_annotated_frame + b"\r\n"
-                )
-            else:
-                standby_bytes = self._create_standby_frame()
-                if standby_bytes:
-                    yield (
-                        b"--frame\r\n"
-                        b"Content-Type: image/jpeg\r\n\r\n" + standby_bytes + b"\r\n"
-                    )
-            await asyncio.sleep(0.04) # ~25 FPS non-blocking
+            frame_bytes = self.latest_annotated_frame
+            if frame_bytes is None:
+                frame_bytes = self._create_standby_frame()
+            if frame_bytes:
+                header = (
+                    f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame_bytes)}\r\n\r\n"
+                ).encode("ascii")
+                yield header + frame_bytes + b"\r\n"
+            await asyncio.sleep(0.04)  # ~25 FPS non-blocking
 
 

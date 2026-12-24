@@ -162,16 +162,6 @@ app.include_router(stream_controller.router, prefix=api_prefix)
 app.include_router(telemetry_controller.router, prefix=api_prefix)
 app.include_router(websocket_controller.router)
 
-
-from fastapi import WebSocket
-
-@app.websocket("/ws/live")
-@app.websocket("/ws")
-@app.websocket("/api/v1/ws/live")
-@app.websocket("/api/v1/ws")
-async def root_websocket_endpoint(websocket: WebSocket):
-    await websocket_controller.handle_websocket_connection(websocket)
-
 @app.get("/model-status", tags=["Health"])
 def model_status(request: Request):
     models = getattr(request.app.state, "models", None) or {}

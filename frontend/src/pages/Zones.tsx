@@ -309,7 +309,7 @@ export default function Zones() {
               <img
                 src={`${API_BASE_URL}/streams/${activeCameraId}/feed?ticket=${encodeURIComponent(feedTicket)}&t=${sessionTimestamp}`}
                 alt="Live AI Annotated Camera Stream"
-                className={`w-full h-full object-contain ${streamError ? "hidden" : "block"}`}
+                className={`w-full h-full object-contain ${streamError ? "opacity-0 absolute inset-0" : "opacity-100"}`}
                 onLoad={() => setStreamError(false)}
                 onError={() => {
                   setStreamError(true);
@@ -318,7 +318,7 @@ export default function Zones() {
             )}
 
             {streamError && (
-              <div className="text-center p-6 text-slate-400 max-w-md">
+              <div className="relative z-10 text-center p-6 text-slate-400 max-w-md">
                 <CustomIcon name="video" size={44} className="mx-auto mb-3 text-slate-500" />
                 <p className="text-sm font-semibold text-slate-200">
                   Awaiting Backend Vision Stream (Camera #{activeCameraId})
