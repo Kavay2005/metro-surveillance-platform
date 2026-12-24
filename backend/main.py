@@ -121,6 +121,23 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+@app.middleware("http")
+async def catch_unhandled_exceptions_inside_cors(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except Exception as exc:
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        message = str(exc) if isinstance(exc, RuntimeError) else f"Internal server error: {type(exc).__name__}"
+        return JSONResponse(
+            status_code=500,
+            content={
+                "status_code": 500,
+                "message": message,
+                "detail": message,
+            },
+        )
+
+
 # CORS Middleware (Cloudflare Pages + Localhost)
 app.add_middleware(
     CORSMiddleware,
