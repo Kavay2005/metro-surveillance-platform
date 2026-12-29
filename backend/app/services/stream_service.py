@@ -163,6 +163,28 @@ class StreamService:
         with self._get_camera_lock(camera_id):
             self._stop_stream_locked(camera_id)
 
+    def start_all_streams(self) -> Dict[str, Any]:
+        """Starts all cameras in the inventory that have a configured source URL."""
+        with get_db_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT id, name, camera_url FROM cameras ORDER BY id ASC")
+            rows = cur.fetchall()
+
+        started: list[int] = []
+        failed: list[Dict[str, Any]] = []
+        for row in rows:
+            cam_id = int(row["id"])
+            raw_url = (row.get("camera_url") or "").strip()
+            if not raw_url:
+                continue
+            try:
+                self.start_stream(camera_id=cam_id)
+                started.append(cam_id)
+            except Exception as exc:
+                logger.warning("Batch start failed for camera #%d (%s): %s", cam_id, row.get("name"), exc)
+                failed.append({"camera_id": cam_id, "name": row.get("name"), "error": str(exc)})
+        return {"started": started, "failed": failed}
+
     def stop_all_streams(self) -> None:
         logger.info("Stopping %d active camera streams.", len(self._active_pipelines))
         for camera_id in list(self._active_pipelines):

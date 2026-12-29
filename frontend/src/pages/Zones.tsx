@@ -1,9 +1,13 @@
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { useGetZonesQuery, useUpdateZoneThresholdsMutation } from "../api/zoneApi";
 import { useGetCamerasQuery } from "../api/cameraApi";
 import {
   useStartStreamMutation,
+  useStopStreamMutation,
+  useStartAllStreamsMutation,
+  useStopAllStreamsMutation,
   useCreateFeedTicketMutation,
   useGetLiveTelemetryQuery,
 } from "../api/streamApi";
@@ -11,10 +15,185 @@ import {
 import { StatusPill } from "../components/StatusPill";
 import { CustomButton } from "../components/CustomButton";
 import { CustomIcon } from "../components/CustomIcon";
+import { Camera } from "../types/camera";
 import { Zone } from "../types/zone";
 import { API_BASE_URL } from "../utils/constants";
 import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
 import { selectZone, closeZoneDrawer } from "../slices/zoneSlice";
+
+interface CameraFeedTileProps {
+  camera: Camera;
+  isSelected: boolean;
+  onSelect: (cameraId: number) => void;
+}
+
+function CameraFeedTile({ camera, isSelected, onSelect }: CameraFeedTileProps) {
+  const [ticket, setTicket] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<boolean>(true);
+  const [tileTs, setTileTs] = useState<number>(Date.now());
+  const [tileFeedback, setTileFeedback] = useState<string | null>(null);
+  const ticketRef = React.useRef<string | null>(null);
+
+  const [startStream, { isLoading: isStarting }] = useStartStreamMutation();
+  const [stopStream, { isLoading: isStopping }] = useStopStreamMutation();
+  const [createFeedTicket] = useCreateFeedTicketMutation();
+
+  const isStreaming = Boolean(camera.is_streaming);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!isStreaming) {
+      ticketRef.current = null;
+      setTicket(null);
+      setStreamError(true);
+      return;
+    }
+    if (ticketRef.current) {
+      return;
+    }
+    createFeedTicket({ cameraId: camera.id })
+      .unwrap()
+      .then((res: any) => {
+        if (!cancelled && res?.ticket) {
+          ticketRef.current = res.ticket;
+          setTicket(res.ticket);
+          setTileTs(Date.now());
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStreamError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [camera.id, isStreaming, createFeedTicket]);
+
+  const handleConnectSaved = async () => {
+    setTileFeedback(null);
+    try {
+      await startStream({ cameraId: camera.id }).unwrap();
+      const res = await createFeedTicket({ cameraId: camera.id }).unwrap();
+      ticketRef.current = res.ticket;
+      setTicket(res.ticket);
+      setStreamError(true);
+      setTileTs(Date.now());
+      onSelect(camera.id);
+    } catch (err: any) {
+      setTileFeedback(err?.data?.detail || "Unable to connect saved source.");
+    }
+  };
+
+  const handleStop = async () => {
+    setTileFeedback(null);
+    try {
+      await stopStream(camera.id).unwrap();
+      ticketRef.current = null;
+      setTicket(null);
+      setStreamError(true);
+    } catch (err: any) {
+      setTileFeedback(err?.data?.detail || "Failed to stop camera.");
+    }
+  };
+
+  const handleRetryTicket = async () => {
+    setTileFeedback(null);
+    try {
+      const res = await createFeedTicket({ cameraId: camera.id }).unwrap();
+      ticketRef.current = res.ticket;
+      setTicket(res.ticket);
+      setStreamError(true);
+      setTileTs(Date.now());
+    } catch (err: any) {
+      setTileFeedback(err?.data?.detail || "Camera is not streaming.");
+    }
+  };
+
+  return (
+    <div
+      className={`rounded-xl bg-[#0D0F11] border p-3 space-y-2.5 transition-colors ${
+        isSelected ? "border-blue-500/60" : "border-[#262A2E]"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onSelect(camera.id)}
+          className="text-left min-w-0"
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                !streamError && isStreaming ? "bg-emerald-400" : "bg-amber-500"
+              }`}
+            />
+            <span className="text-xs font-bold text-white truncate">
+              {camera.name}
+            </span>
+            <span className="text-[10px] font-mono text-slate-400">
+              #{camera.id}
+            </span>
+          </div>
+          <p className="text-[10px] font-mono text-slate-500 truncate mt-0.5">
+            {camera.masked_source || "No URL in Settings"}
+          </p>
+        </button>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isStreaming ? (
+            <>
+              <CustomButton variant="secondary" size="sm" onClick={handleRetryTicket}>
+                Retry
+              </CustomButton>
+              <CustomButton
+                variant="danger"
+                size="sm"
+                loading={isStopping}
+                onClick={handleStop}
+              >
+                Stop
+              </CustomButton>
+            </>
+          ) : (
+            <CustomButton
+              variant="primary"
+              size="sm"
+              loading={isStarting}
+              onClick={handleConnectSaved}
+            >
+              Connect
+            </CustomButton>
+          )}
+        </div>
+      </div>
+
+      <div className="w-full aspect-video rounded-lg bg-black border border-white/10 relative overflow-hidden flex items-center justify-center">
+        {isStreaming && ticket && (
+          <img
+            src={`${API_BASE_URL}/streams/${camera.id}/feed?ticket=${encodeURIComponent(ticket)}&t=${tileTs}`}
+            alt={`Live feed ${camera.name}`}
+            className={`w-full h-full object-contain ${
+              streamError ? "opacity-0 absolute inset-0" : "opacity-100"
+            }`}
+            onLoad={() => setStreamError(false)}
+            onError={() => setStreamError(true)}
+          />
+        )}
+        {(!isStreaming || streamError) && (
+          <div className="relative z-10 text-center p-3 text-slate-400">
+            <CustomIcon name="video" size={28} className="mx-auto mb-1.5 text-slate-500" />
+            <p className="text-[11px] font-mono">
+              {isStreaming ? "Loading live frames..." : "Camera Offline"}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {tileFeedback && (
+        <p className="text-[11px] font-mono text-red-400">{tileFeedback}</p>
+      )}
+    </div>
+  );
+}
 
 export default function Zones() {
   const dispatch = useAppDispatch();
@@ -34,7 +213,11 @@ export default function Zones() {
   const [cameraUrlInput, setCameraUrlInput] = useState<string>("");
   const [streamFeedback, setStreamFeedback] = useState<string | null>(null);
   const [startStream, { isLoading: isStartingStream }] = useStartStreamMutation();
+  const [startAllStreams, { isLoading: isStartingAll }] = useStartAllStreamsMutation();
+  const [stopAllStreams, { isLoading: isStoppingAll }] = useStopAllStreamsMutation();
   const [createFeedTicket] = useCreateFeedTicketMutation();
+  const [viewMode, setViewMode] = useState<"grid" | "single">("grid");
+  const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
 
   // 5-Second Real-Time Polling Queries
   const { data: telemetry, refetch: refetchTelemetry } = useGetLiveTelemetryQuery(activeCameraId, {
@@ -166,6 +349,34 @@ export default function Zones() {
   };
 
 
+  const handleStartAll = async () => {
+    setBatchFeedback(null);
+    try {
+      const res: any = await startAllStreams(undefined).unwrap();
+      const startedCount = res?.started?.length || 0;
+      const failedCount = res?.failed?.length || 0;
+      setBatchFeedback(
+        failedCount > 0
+          ? `Started ${startedCount}, ${failedCount} failed (check Settings URLs).`
+          : `Started ${startedCount} configured camera(s).`
+      );
+      refetchTelemetry();
+    } catch (err: any) {
+      setBatchFeedback(err?.data?.detail || "Batch start failed.");
+    }
+  };
+
+  const handleStopAll = async () => {
+    setBatchFeedback(null);
+    try {
+      await stopAllStreams(undefined).unwrap();
+      setBatchFeedback("Stopped all active streams.");
+      refetchTelemetry();
+    } catch (err: any) {
+      setBatchFeedback(err?.data?.detail || "Failed to stop streams.");
+    }
+  };
+
   const activeTracks = telemetry?.tracks || [];
   const fallCountInTracks = activeTracks.filter((t: any) => t.status === "FALL").length;
 
@@ -177,11 +388,56 @@ export default function Zones() {
           <h1 className="text-2xl sm:text-3xl font-bold font-display text-white tracking-tight">
             24/7 STREAM
           </h1>
+          <p className="text-xs text-slate-400 mt-1">
+            Manage camera IPs/RTSP URLs in{" "}
+            <Link to="/settings" className="text-blue-400 hover:underline font-mono">
+              Settings
+            </Link>{" "}
+            and monitor single or multi-camera feeds below.
+          </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex rounded-lg bg-slate-900 border border-white/10 p-0.5 text-xs font-mono">
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={`px-2.5 py-1 rounded-md ${
+                viewMode === "grid" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              All Feeds ({cameras.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("single")}
+              className={`px-2.5 py-1 rounded-md ${
+                viewMode === "single" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Single Focus
+            </button>
+          </div>
+
+          <CustomButton
+            variant="primary"
+            size="sm"
+            loading={isStartingAll}
+            onClick={handleStartAll}
+          >
+            Connect All
+          </CustomButton>
+          <CustomButton
+            variant="outline"
+            size="sm"
+            loading={isStoppingAll}
+            onClick={handleStopAll}
+          >
+            Stop All
+          </CustomButton>
+
           <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400 font-mono">Active Feed:</span>
+            <span className="text-xs text-slate-400 font-mono">Inspect:</span>
             <select
               value={activeCameraId}
               onChange={(e) => {
@@ -197,15 +453,14 @@ export default function Zones() {
               ))}
             </select>
           </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400 font-mono">Sync Interval:</span>
-            <span className="px-2 py-0.5 rounded bg-blue-600/20 text-blue-400 text-xs font-mono font-bold border border-blue-500/30">
-              5000ms
-            </span>
-          </div>
         </div>
       </div>
+
+      {batchFeedback && (
+        <div className="px-3 py-2 rounded-lg bg-slate-900 border border-white/10 text-xs font-mono text-slate-200">
+          {batchFeedback}
+        </div>
+      )}
 
       {/* Critical Fall Alert Banner if Active Fall Detected */}
       {fallCountInTracks > 0 && (
@@ -229,10 +484,33 @@ export default function Zones() {
         </div>
       )}
 
-      {/* 2. Live Video Feed & Active Telemetry Telemetry Matrix */}
+      {/* 2. Live Video Feed & Active Telemetry Matrix */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left 8 Cols: Annotated Live MJPEG Video Stream */}
+        {/* Left 8 Cols: Multi-Camera Grid or Single Camera MJPEG Stream */}
         <div className="lg:col-span-8 rounded-2xl bg-[#14171A] border border-[#262A2E] p-4 sm:p-5 flex flex-col justify-between shadow-xl">
+          {viewMode === "grid" ? (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <h3 className="text-sm sm:text-base font-bold text-white font-display">
+                  Multi-Camera Vision Wall ({cameras.length} Registered)
+                </h3>
+                <Link to="/settings" className="text-xs font-mono text-blue-400 hover:underline">
+                  Manage Camera IPs →
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {cameras.map((cam: Camera) => (
+                  <CameraFeedTile
+                    key={cam.id}
+                    camera={cam}
+                    isSelected={cam.id === activeCameraId}
+                    onSelect={(id) => setActiveCameraId(id)}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="flex items-center justify-between mb-3 border-b border-white/10 pb-3">
             <div className="flex items-center gap-2.5">
               <span className={`w-2.5 h-2.5 rounded-full ${!streamError ? "bg-emerald-400 animate-ping" : "bg-amber-500"}`} />
@@ -344,6 +622,8 @@ export default function Zones() {
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
 
         {/* Right 4 Cols: Live Snapshot & Fall Tracks Table */}
