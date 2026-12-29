@@ -338,7 +338,7 @@ export default function Login({ className = "" }: LoginProps) {
           {effectiveMode === "bootstrap" && (
             <form className="space-y-4" onSubmit={handleBootstrapSubmit}>
               <p className="text-xs leading-relaxed text-[#9BA1A6]">
-                Creates the first administrator account. A temporary password is generated on the backend, stored as a bcrypt hash, and delivered by email. The bootstrap key is provided by the deployment owner.
+                Creates the first administrator account. A temporary access password is generated and delivered to the authorized administrator email using the deployment bootstrap key.
               </p>
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-[#EDEDEC]">

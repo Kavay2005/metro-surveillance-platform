@@ -1,4 +1,3 @@
-import { Link } from "react-router-dom";
 import logoImg from "../assets/infernoguard-logo.webp";
 import { useAppSelector } from "../hooks/storeHooks";
 import { APP_BUILD_VERSION, APP_NAME, STATION_NAME } from "../utils/constants";
@@ -55,21 +54,7 @@ export function Footer({ className = "" }: FooterProps) {
             {connectionBadge.label}
           </span>
           <span className="text-[#6E7681]">|</span>
-          <span>Edge-Cloud Hybrid Network</span>
-          <span className="text-[#6E7681]">|</span>
-          <Link
-            to="/terms"
-            className="text-[#9BA1A6] hover:text-[#EDEDEC] transition-colors duration-100"
-          >
-            Terms of Service
-          </Link>
-          <span className="text-[#6E7681]">|</span>
-          <Link
-            to="/privacy"
-            className="text-[#9BA1A6] hover:text-[#EDEDEC] transition-colors duration-100"
-          >
-            Privacy Policy
-          </Link>
+          <span>Operations Console</span>
         </div>
       </div>
     </footer>
