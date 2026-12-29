@@ -19,6 +19,7 @@ import { StatusPill } from "../components/StatusPill";
 import { Camera } from "../types/camera";
 import { Zone } from "../types/zone";
 import { API_BASE_URL } from "../utils/constants";
+import { useAlarmSound } from "../hooks/useAlarmSound";
 import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
 import { selectZone, closeZoneDrawer } from "../slices/zoneSlice";
 
@@ -535,6 +536,26 @@ export default function Zones() {
     feedTicket && feedTicket.cameraId === activeCameraId ? feedTicket.ticket : null;
   const activeTracks: TrackTelemetry[] = telemetry?.tracks || [];
   const fallCountInTracks = activeTracks.filter((t) => t.status === "FALL").length;
+  const personCount = telemetry?.crowd?.person_count ?? 0;
+  const densityLevel = (telemetry?.crowd?.density_level || "LOW").toUpperCase();
+  const { playFallSiren, playCrowdPulse } = useAlarmSound();
+  const prevFallCountRef = React.useRef<number>(0);
+  const prevPersonCountRef = React.useRef<number>(0);
+
+  React.useEffect(() => {
+    if (fallCountInTracks > prevFallCountRef.current) {
+      playFallSiren(4.0);
+    } else if (
+      personCount > 0 &&
+      (prevPersonCountRef.current === 0 ||
+        densityLevel === "HIGH" ||
+        densityLevel === "CRITICAL")
+    ) {
+      playCrowdPulse(densityLevel === "CRITICAL" ? 3 : 1);
+    }
+    prevFallCountRef.current = fallCountInTracks;
+    prevPersonCountRef.current = personCount;
+  }, [fallCountInTracks, personCount, densityLevel, playFallSiren, playCrowdPulse]);
   const hasApiError = isZonesError || isCamerasError || isTelemetryError;
 
   const handleRetryApis = () => {

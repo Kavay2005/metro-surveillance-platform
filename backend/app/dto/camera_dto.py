@@ -6,6 +6,7 @@ class CameraCreateRequest(BaseModel):
     camera_id: Optional[str] = None
     name: str
     zone_id: Optional[int] = 1
+    zone_name: Optional[str] = None
     camera_url: Optional[str] = None
     rtsp_url: Optional[str] = None
     fps: float = 25.0
@@ -13,6 +14,7 @@ class CameraCreateRequest(BaseModel):
 class CameraUpdateRequest(BaseModel):
     name: Optional[str] = None
     zone_id: Optional[int] = None
+    zone_name: Optional[str] = None
     camera_url: Optional[str] = None
     rtsp_url: Optional[str] = None
     fps: Optional[float] = None
@@ -24,6 +26,7 @@ class CameraDto(BaseModel):
     name: str
     camera_url: Optional[str] = None
     zone_id: Optional[int] = None
+    zone_name: Optional[str] = None
     rtsp_url: Optional[str] = None
     source_configured: bool = False
     masked_source: Optional[str] = None

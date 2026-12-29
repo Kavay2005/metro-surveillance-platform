@@ -16,7 +16,7 @@ export const cameraApi = baseApi.injectEndpoints({
         method: 'POST',
         body,
       }),
-      invalidatesTags: ['Camera'],
+      invalidatesTags: ['Camera', { type: 'Zone', id: 'LIST' }],
     }),
     updateCamera: builder.mutation({
       query: ({ id, ...body }) => ({
@@ -24,7 +24,7 @@ export const cameraApi = baseApi.injectEndpoints({
         method: 'PUT',
         body,
       }),
-      invalidatesTags: ['Camera'],
+      invalidatesTags: ['Camera', { type: 'Zone', id: 'LIST' }],
     }),
     deleteCamera: builder.mutation({
       query: (id) => ({

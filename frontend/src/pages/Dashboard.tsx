@@ -198,7 +198,6 @@ export default function Dashboard() {
                         </span>
                         <StatusPill
                           status={zone.density_level}
-                          pulse={zone.density_level === "critical"}
                         />
                       </div>
 

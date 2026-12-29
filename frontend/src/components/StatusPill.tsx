@@ -4,8 +4,6 @@ export interface StatusPillProps {
   status: "normal" | "warning" | "critical" | "info" | "resolved" | string;
   /** Optional display text override (defaults to uppercase status) */
   label?: string;
-  /** Animates the optional status marker when showDot is true */
-  pulse?: boolean;
   /** Optional leading status square indicator (default false) */
   showDot?: boolean;
   /** Optional utility class overrides */
@@ -15,7 +13,6 @@ export interface StatusPillProps {
 export function StatusPill({
   status,
   label,
-  pulse = false,
   showDot = false,
   className = "",
 }: StatusPillProps) {
@@ -40,9 +37,7 @@ export function StatusPill({
     >
       {showDot && (
         <span
-          className={`w-1.5 h-1.5 rounded-none mr-1.5 shrink-0 ${dotColor} ${
-            pulse ? "animate-pulse" : ""
-          }`}
+          className={`w-1.5 h-1.5 rounded-none mr-1.5 shrink-0 ${dotColor}`}
         />
       )}
       {displayLabel}
