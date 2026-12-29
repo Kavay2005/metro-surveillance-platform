@@ -1,28 +1,31 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Outfit", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Operations Console Theme Palette */
-  --color-console-bg: #0B0F17;
-  --color-console-surface: #111827;
-  --color-console-card: #1E293B;
-  --color-console-border: rgba(255, 255, 255, 0.08);
-  --color-console-border-subtle: rgba(255, 255, 255, 0.05);
+  /* Carbon Slate Technical Surfaces */
+  --color-console-bg: #0D0F11;
+  --color-console-surface: #14171A;
+  --color-console-interactive: #1A1E23;
+  --color-console-border: #262A2E;
 
-  /* Alert Severity Colors */
-  --color-status-critical: #EF4444;
-  --color-status-warning: #F59E0B;
-  --color-status-normal: #10B981;
-  --color-status-info: #3B82F6;
-  --color-status-resolved: #38BDF8;
+  /* Industrial Text Hierarchy */
+  --color-text-primary: #EDEDEC;
+  --color-text-secondary: #9BA1A6;
+  --color-text-muted: #6E7681;
 
-  /* Accent Cobalt & Cyan */
-  --color-accent-blue: #3B82F6;
-  --color-accent-cyan: #06B6D4;
-  --color-accent-purple: #8B5CF6;
+  /* Brand & Telemetry Accents */
+  --color-accent-oxide: #D94E1F;
+  --color-accent-oxide-hover: #B83E14;
+  --color-accent-cobalt: #0F52BA;
+
+  /* Flat Semantic Status Colors */
+  --color-status-operational: #15803D;
+  --color-status-warning: #B45309;
+  --color-status-critical: #B91C1C;
+  --color-status-info: #0F52BA;
 }
 
 :root {
@@ -31,72 +34,61 @@
 
 body {
   margin: 0;
-  background-color: #0B0F17;
-  color: #F8FAFC;
+  background-color: #0D0F11;
+  color: #EDEDEC;
   font-family: var(--font-sans);
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Vertical background dotted grid lines from InfernoGuard AI design */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Vertical background dotted grid lines inside main container bounds */
 .vertical-grid-line {
   width: 1px;
   height: 100%;
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.05) 50%,
+    rgba(237, 237, 236, 0.04) 50%,
     transparent 50%
   );
   background-size: 1px 12px;
-  opacity: 0.6;
+  opacity: 0.7;
 }
 
-/* Glassmorphic card surface styling */
-.glass-panel {
-  background: rgba(30, 41, 59, 0.55);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
+/* Neutral skeleton loading pulse */
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    background-color: #1A1E23;
+  }
+  50% {
+    background-color: #262A2E;
+  }
 }
 
-.glass-panel:hover {
-  border-color: rgba(255, 255, 255, 0.12);
+.animate-skeleton-pulse {
+  animation: skeleton-pulse 1.6s ease-in-out infinite;
 }
 
-/* Neon glow utility accents */
-.glow-critical {
-  box-shadow: 0 0 25px -5px rgba(239, 68, 68, 0.45);
-}
-
-.glow-warning {
-  box-shadow: 0 0 25px -5px rgba(245, 158, 11, 0.35);
-}
-
-.glow-blue {
-  box-shadow: 0 0 25px -5px rgba(59, 130, 246, 0.35);
-}
-
-.glow-cyan {
-  box-shadow: 0 0 25px -5px rgba(6, 182, 212, 0.35);
-}
-
-/* Custom subtle scrollbar */
+/* Industrial flat scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0F17;
+  background: #0D0F11;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 3px;
+  background: #262A2E;
+  border-radius: 0px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #6E7681;
 }

@@ -1,4 +1,3 @@
-import React from "react";
 import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
 import { closeFallModal } from "../slices/alertSlice";
 import { useAcknowledgeAlertMutation, useMarkFalseAlarmMutation } from "../api/alertApi";
@@ -6,6 +5,7 @@ import { CustomIcon } from "./CustomIcon";
 import { CustomButton } from "./CustomButton";
 
 export interface FallAlertModalProps {
+  /** Optional utility class overrides for the dialog panel */
   className?: string;
 }
 
@@ -23,7 +23,7 @@ export function FallAlertModal({ className = "" }: FallAlertModalProps) {
     try {
       await acknowledgeAlert({ alertId: alert.id, operatorName: "Console Operator" }).unwrap();
       dispatch(closeFallModal());
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("Failed to acknowledge alert:", err);
     }
   };
@@ -32,90 +32,103 @@ export function FallAlertModal({ className = "" }: FallAlertModalProps) {
     try {
       await markFalseAlarm({ alertId: alert.id, operatorName: "Console Operator" }).unwrap();
       dispatch(closeFallModal());
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("Failed to mark false alarm:", err);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="fall-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80"
+    >
       <div
-        className={`w-full max-w-xl rounded-3xl bg-[#0F172A] border border-red-500/50 shadow-[0_0_50px_rgba(239,68,68,0.35)] overflow-hidden flex flex-col ${className}`}
+        className={`w-full max-w-xl rounded-sm bg-[#14171A] border border-[#B91C1C] overflow-hidden flex flex-col min-w-0 ${className}`}
       >
         {/* Header */}
-        <div className="px-6 py-4 bg-red-950/60 border-b border-red-500/30 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <span className="p-2 rounded-xl bg-red-600/30 text-red-400 border border-red-500/40">
-              <CustomIcon name="alert_triangle" size={20} className="animate-bounce" />
+        <div className="px-4 sm:px-6 py-3.5 bg-[#0D0F11] border-b border-[#262A2E] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="p-2 rounded-sm bg-[#B91C1C]/15 text-[#FCA5A5] border border-[#B91C1C] shrink-0">
+              <CustomIcon name="alert_triangle" size={18} />
             </span>
-            <div>
-              <h3 className="text-base sm:text-lg font-bold text-white uppercase tracking-tight font-display">
+            <div className="min-w-0">
+              <h3
+                id="fall-modal-title"
+                className="text-sm sm:text-base font-semibold text-[#EDEDEC] uppercase tracking-tight truncate"
+              >
                 Emergency Fall Event Detected
               </h3>
-              <p className="text-xs text-red-300 font-mono">
-                Incident ID: #{alert.id} • {new Date(alert.timestamp).toLocaleTimeString()}
+              <p className="text-[11px] text-[#FCA5A5] font-mono tabular-nums truncate">
+                Incident ID: #{alert.id} | {new Date(alert.timestamp).toLocaleTimeString()}
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={() => dispatch(closeFallModal())}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            aria-label="Close incident dialog"
+            className="p-1.5 rounded-sm text-[#9BA1A6] hover:text-[#EDEDEC] hover:bg-[#1A1E23] border border-transparent hover:border-[#262A2E] transition-colors duration-100 cursor-pointer shrink-0"
           >
-            <CustomIcon name="close" size={20} />
+            <CustomIcon name="close" size={18} />
           </button>
         </div>
 
         {/* Content Body */}
-        <div className="p-6 space-y-5">
-          {/* Simulated CCTV snapshot with AI bounding box */}
-          <div className="relative w-full h-48 sm:h-56 rounded-2xl bg-slate-900 border border-white/10 overflow-hidden flex items-center justify-center">
-            {/* Grid overlay */}
-            <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#38bdf8_1px,transparent_1px)] [background-size:16px_16px]" />
-
-            <div className="relative z-10 text-center p-4">
-              <div className="inline-block p-4 rounded-full bg-red-600/20 border border-red-500/40 mb-2">
-                <CustomIcon name="video" size={32} className="text-red-400" />
+        <div className="p-4 sm:p-6 space-y-4">
+          {/* Optical Feed Snapshot Frame */}
+          <div className="relative w-full h-44 sm:h-52 rounded-sm bg-[#0D0F11] border border-[#262A2E] overflow-hidden flex items-center justify-center">
+            <div className="relative z-10 text-center p-4 min-w-0">
+              <div className="inline-flex p-3 rounded-sm bg-[#B91C1C]/15 border border-[#B91C1C] mb-2">
+                <CustomIcon name="video" size={28} className="text-[#FCA5A5]" />
               </div>
-              <p className="text-xs sm:text-sm font-semibold text-slate-300 font-mono">
-                {alert.camera_id || "CAM-P1-02"} • PLATFORM EDGE FEED
+              <p className="text-xs sm:text-sm font-medium text-[#EDEDEC] font-mono tabular-nums break-words">
+                {alert.camera_id || "CAM-Z1-02"} : OPTICAL SAFETY FEED
               </p>
-              <div className="mt-2 inline-block px-3 py-1 rounded-full bg-red-600/40 border border-red-500 text-xs font-bold text-red-200">
+              <div className="mt-2 inline-block px-2.5 py-1 rounded-sm bg-[#B91C1C]/15 border border-[#B91C1C] text-[11px] font-mono tabular-nums font-semibold text-[#FCA5A5]">
                 AI Confidence: {(alert.confidence * 100).toFixed(1)}%
               </div>
             </div>
 
             {/* Live Indicator */}
-            <div className="absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-md bg-black/70 backdrop-blur-sm border border-white/10 text-[10px] font-mono text-red-400">
-              REC • LIVE INCIDENT
+            <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-[#14171A] border border-[#262A2E] text-[10px] font-mono tabular-nums text-[#FCA5A5]">
+              REC | LIVE INCIDENT
             </div>
           </div>
 
           {/* Incident Details Card */}
-          <div className="p-4 rounded-xl bg-slate-900/80 border border-white/5 space-y-2">
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-400">Location:</span>
-              <span className="font-semibold text-white">
-                {alert.zone_id ? `Platform Zone ${alert.zone_id}` : "Central Platform Track Edge"}
+          <div className="p-3.5 sm:p-4 rounded-sm bg-[#0D0F11] border border-[#262A2E] space-y-2 text-xs">
+            <div className="flex flex-wrap justify-between gap-2">
+              <span className="text-[#9BA1A6]">Location:</span>
+              <span className="font-medium text-[#EDEDEC] font-mono tabular-nums">
+                {alert.zone_id ? `Zone ${alert.zone_id}` : "Monitored Safety Zone Edge"}
               </span>
             </div>
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-400">Detection Model:</span>
-              <span className="font-semibold text-white">Neural Pose Fall Detector v2</span>
+            <div className="flex flex-wrap justify-between gap-2">
+              <span className="text-[#9BA1A6]">Detection Model:</span>
+              <span className="font-medium text-[#EDEDEC] font-mono">
+                Neural Pose Fall Detector v2
+              </span>
             </div>
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-400">Confirmation Window:</span>
-              <span className="font-semibold text-emerald-400">3 Consecutive Frames Verified</span>
+            <div className="flex flex-wrap justify-between gap-2">
+              <span className="text-[#9BA1A6]">Confirmation Window:</span>
+              <span className="font-medium text-[#86EFAC] font-mono tabular-nums">
+                3 Consecutive Frames Verified
+              </span>
             </div>
-            <div className="flex justify-between text-xs pt-1 border-t border-white/5">
-              <span className="text-slate-400">Message:</span>
-              <span className="font-medium text-red-300 text-right">{alert.message}</span>
+            <div className="flex flex-wrap justify-between gap-2 pt-2 border-t border-[#262A2E]">
+              <span className="text-[#9BA1A6]">Message:</span>
+              <span className="font-medium text-[#FCA5A5] sm:text-right break-words">
+                {alert.message}
+              </span>
             </div>
           </div>
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-950/80 border-t border-white/10 flex flex-wrap items-center justify-end gap-3">
+        <div className="px-4 sm:px-6 py-3.5 bg-[#0D0F11] border-t border-[#262A2E] flex flex-wrap items-center justify-end gap-2.5">
           <CustomButton
             variant="outline"
             onClick={handleFalseAlarm}

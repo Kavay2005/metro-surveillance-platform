@@ -9,39 +9,41 @@ export function getDensityLevel(occupancy: number, capacity: number): "normal" |
 export function getDensityBadgeClasses(level: string): { bg: string; text: string; border: string; glow: string } {
   switch (level.toLowerCase()) {
     case "critical":
+    case "high":
       return {
-        bg: "bg-red-500/20",
-        text: "text-red-400",
-        border: "border-red-500/50",
-        glow: "shadow-[0_0_15px_rgba(239,68,68,0.4)]"
+        bg: "bg-[#B91C1C]/15",
+        text: "text-[#FCA5A5]",
+        border: "border-[#B91C1C]",
+        glow: "",
       };
     case "warning":
+    case "medium":
       return {
-        bg: "bg-amber-500/20",
-        text: "text-amber-400",
-        border: "border-amber-500/50",
-        glow: "shadow-[0_0_15px_rgba(245,158,11,0.3)]"
+        bg: "bg-[#B45309]/15",
+        text: "text-[#FCD34D]",
+        border: "border-[#B45309]",
+        glow: "",
       };
     case "info":
       return {
-        bg: "bg-blue-500/20",
-        text: "text-blue-400",
-        border: "border-blue-500/50",
-        glow: "shadow-[0_0_15px_rgba(59,130,246,0.3)]"
+        bg: "bg-[#0F52BA]/15",
+        text: "text-[#93C5FD]",
+        border: "border-[#0F52BA]",
+        glow: "",
       };
     case "resolved":
       return {
-        bg: "bg-sky-500/20",
-        text: "text-sky-400",
-        border: "border-sky-500/50",
-        glow: "shadow-[0_0_15px_rgba(56,189,248,0.3)]"
+        bg: "bg-[#1A1E23]",
+        text: "text-[#9BA1A6]",
+        border: "border-[#262A2E]",
+        glow: "",
       };
     default:
       return {
-        bg: "bg-emerald-500/20",
-        text: "text-emerald-400",
-        border: "border-emerald-500/50",
-        glow: "shadow-[0_0_15px_rgba(16,185,129,0.3)]"
+        bg: "bg-[#15803D]/15",
+        text: "text-[#86EFAC]",
+        border: "border-[#15803D]",
+        glow: "",
       };
   }
 }

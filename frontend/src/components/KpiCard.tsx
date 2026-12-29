@@ -1,14 +1,21 @@
-import React from "react";
 import { CustomIcon } from "./CustomIcon";
+import { Skeleton } from "./Skeleton";
 
 export interface KpiCardProps {
   title: string;
   value: string | number;
+  /** Optional secondary descriptive label */
   subtitle?: string;
   icon: string;
+  /** Optional Tailwind color class for the icon */
   iconColor?: string;
+  /** Optional short status badge beside the metric value */
   badge?: string;
+  /** Semantic tone for the optional badge */
   badgeType?: "danger" | "warning" | "success" | "neutral";
+  /** Renders neutral skeleton placeholders matching card geometry */
+  loading?: boolean;
+  /** Optional utility class overrides */
   className?: string;
 }
 
@@ -17,42 +24,58 @@ export function KpiCard({
   value,
   subtitle,
   icon,
-  iconColor = "text-blue-400",
+  iconColor = "text-[#D94E1F]",
   badge,
   badgeType = "neutral",
+  loading = false,
   className = "",
 }: KpiCardProps) {
-  const badgeClasses = {
-    danger: "text-red-400 bg-red-500/10 border-red-500/20",
-    warning: "text-amber-400 bg-amber-500/10 border-amber-500/20",
-    success: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
-    neutral: "text-slate-400 bg-slate-800/40 border-white/5",
+  const badgeClasses: Record<NonNullable<KpiCardProps["badgeType"]>, string> = {
+    danger: "text-[#FCA5A5] bg-[#B91C1C]/15 border-[#B91C1C]",
+    warning: "text-[#FCD34D] bg-[#B45309]/15 border-[#B45309]",
+    success: "text-[#86EFAC] bg-[#15803D]/15 border-[#15803D]",
+    neutral: "text-[#9BA1A6] bg-[#1A1E23] border-[#262A2E]",
   };
+
+  if (loading) {
+    return (
+      <div
+        className={`rounded-sm bg-[#14171A] border border-[#262A2E] p-4 sm:p-5 flex items-center gap-3.5 min-w-0 ${className}`}
+      >
+        <Skeleton className="w-10 h-10 shrink-0" />
+        <div className="flex-1 min-w-0 space-y-2">
+          <Skeleton className="h-3 w-20" />
+          <Skeleton className="h-7 w-24" />
+          <Skeleton className="h-3 w-28" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
-      className={`rounded-2xl bg-[#1E293B]/60 border border-white/10 p-5 flex items-center justify-between backdrop-blur-md hover:border-white/20 transition-all duration-300 shadow-lg ${className}`}
+      className={`rounded-sm bg-[#14171A] border border-[#262A2E] p-4 sm:p-5 flex items-center justify-between min-w-0 ${className}`}
     >
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 w-full">
         <div
-          className={`w-12 h-12 rounded-xl bg-slate-900/60 border border-white/10 flex items-center justify-center shrink-0 ${iconColor}`}
+          className={`w-10 h-10 rounded-sm bg-[#0D0F11] border border-[#262A2E] flex items-center justify-center shrink-0 ${iconColor}`}
         >
-          <CustomIcon name={icon} size={24} />
+          <CustomIcon name={icon} size={20} />
         </div>
 
-        <div>
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-mono font-medium text-[#9BA1A6] uppercase tracking-wider truncate">
             {title}
           </p>
 
-          <div className="flex items-baseline gap-2.5 mt-1">
-            <span className="text-2xl sm:text-3xl font-bold font-display text-white tracking-tight">
+          <div className="flex flex-wrap items-baseline gap-2 mt-1">
+            <span className="text-xl sm:text-2xl font-semibold font-mono tabular-nums text-[#EDEDEC] tracking-tight">
               {value}
             </span>
 
             {badge && (
               <span
-                className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${badgeClasses[badgeType]}`}
+                className={`text-[10px] font-mono tabular-nums font-medium px-1.5 py-0.5 rounded-sm border uppercase ${badgeClasses[badgeType]}`}
               >
                 {badge}
               </span>
@@ -60,7 +83,7 @@ export function KpiCard({
           </div>
 
           {subtitle && (
-            <p className="text-xs text-slate-400 mt-0.5 font-sans">
+            <p className="text-xs text-[#9BA1A6] mt-0.5 truncate">
               {subtitle}
             </p>
           )}

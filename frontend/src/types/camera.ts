@@ -5,5 +5,6 @@ export interface Camera {
   zone_id: number;
   fps: number;
   status: "online" | "offline" | "degraded";
+  is_streaming?: number | boolean;
   last_frame_time: string;
 }

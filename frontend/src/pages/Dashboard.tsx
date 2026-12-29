@@ -1,8 +1,10 @@
-import React from "react";
 import { CriticalAlertBanner } from "../components/CriticalAlertBanner";
+import { CustomButton } from "../components/CustomButton";
+import { CustomIcon } from "../components/CustomIcon";
 import { KpiCard } from "../components/KpiCard";
 import { OccupancyTrendChart } from "../components/OccupancyTrendChart";
 import { RecentAlertsFeed } from "../components/RecentAlertsFeed";
+import { Skeleton } from "../components/Skeleton";
 import { StatusPill } from "../components/StatusPill";
 import { useGetFootfallSummaryQuery, useGetMetricsHistoryQuery } from "../api/metricApi";
 import { useGetAlertsQuery } from "../api/alertApi";
@@ -10,26 +12,89 @@ import { useGetZonesQuery } from "../api/zoneApi";
 import { formatTimeAgo } from "../utils/formatters";
 
 export default function Dashboard() {
-  const { data: summary } = useGetFootfallSummaryQuery(undefined);
-  const { data: metrics } = useGetMetricsHistoryQuery({ limit: 40 });
-  const { data: alerts } = useGetAlertsQuery({ limit: 10 });
-  const { data: zones } = useGetZonesQuery(undefined);
+  const {
+    data: summary,
+    isLoading: isSummaryLoading,
+    isError: isSummaryError,
+    refetch: refetchSummary,
+  } = useGetFootfallSummaryQuery(undefined);
+  const {
+    data: metrics,
+    isLoading: isMetricsLoading,
+    isError: isMetricsError,
+    refetch: refetchMetrics,
+  } = useGetMetricsHistoryQuery({ limit: 40 });
+  const {
+    data: alerts,
+    isLoading: isAlertsLoading,
+    isError: isAlertsError,
+    refetch: refetchAlerts,
+  } = useGetAlertsQuery({ limit: 10 });
+  const {
+    data: zones,
+    isLoading: isZonesLoading,
+    isError: isZonesError,
+    refetch: refetchZones,
+  } = useGetZonesQuery(undefined);
+
+  const hasApiError = isSummaryError || isMetricsError || isAlertsError || isZonesError;
+
+  const handleRetryAll = () => {
+    if (isSummaryError) refetchSummary();
+    if (isMetricsError) refetchMetrics();
+    if (isAlertsError) refetchAlerts();
+    if (isZonesError) refetchZones();
+  };
 
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold font-display text-white tracking-tight">
-            Dashboard
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#262A2E] pb-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-[11px] font-mono tabular-nums text-[#D94E1F] uppercase tracking-wider">
+              [01] OPERATIONS OVERVIEW
+            </span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-semibold text-[#EDEDEC] tracking-tight">
+            Operations Console
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Real-time monitoring and safety status
+          <p className="text-xs sm:text-sm text-[#9BA1A6] mt-1">
+            Real-time optical vision telemetry and facility safety status
           </p>
         </div>
       </div>
 
-      {/* Critical Alert Banner matching mockup */}
+      {/* API Error Banner */}
+      {hasApiError && (
+        <div
+          role="alert"
+          className="rounded-sm bg-[#14171A] border border-[#B91C1C] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <CustomIcon name="alert_triangle" size={18} className="text-[#FCA5A5] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-medium text-[#EDEDEC]">
+                Telemetry synchronization error
+              </p>
+              <p className="text-xs font-mono text-[#9BA1A6] mt-0.5">
+                One or more live facility endpoints failed to respond.
+              </p>
+            </div>
+          </div>
+          <CustomButton
+            variant="outline"
+            size="sm"
+            icon="refresh"
+            onClick={handleRetryAll}
+            className="shrink-0"
+          >
+            Retry Sync
+          </CustomButton>
+        </div>
+      )}
+
+      {/* Critical Alert Banner */}
       <CriticalAlertBanner />
 
       {/* 4 Top KPI Cards */}
@@ -39,7 +104,8 @@ export default function Dashboard() {
           value={summary?.total_cameras_count ?? 0}
           subtitle="Monitored"
           icon="grid"
-          iconColor="text-blue-400"
+          iconColor="text-[#0F52BA]"
+          loading={isSummaryLoading}
         />
 
         <KpiCard
@@ -49,7 +115,8 @@ export default function Dashboard() {
           badge={summary?.active_alerts_count ? `${summary.active_alerts_count} active` : undefined}
           badgeType={summary?.active_alerts_count ? "danger" : "neutral"}
           icon="alert_triangle"
-          iconColor="text-red-400"
+          iconColor="text-[#FCA5A5]"
+          loading={isSummaryLoading}
         />
 
         <KpiCard
@@ -57,7 +124,8 @@ export default function Dashboard() {
           value={summary?.system_uptime != null ? `${summary.system_uptime}%` : "100%"}
           subtitle="Last 30 days"
           icon="clock"
-          iconColor="text-blue-400"
+          iconColor="text-[#86EFAC]"
+          loading={isSummaryLoading}
         />
 
         <KpiCard
@@ -65,56 +133,90 @@ export default function Dashboard() {
           value={summary?.last_incident_time ? formatTimeAgo(summary.last_incident_time) : "None"}
           subtitle={summary?.last_incident_time ? "Reported" : "Nominal"}
           icon="alert_circle"
-          iconColor="text-amber-400"
+          iconColor="text-[#D94E1F]"
+          loading={isSummaryLoading}
         />
       </div>
 
-      {/* Main Content Grid matching mockup */}
+      {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Alerts Over Time Glowing Chart */}
-        <div className="lg:col-span-2 space-y-6">
-          <OccupancyTrendChart metrics={metrics} />
+        {/* Left Column: Alerts Over Time Chart + Monitored Safety Zones */}
+        <div className="lg:col-span-2 space-y-6 min-w-0">
+          <OccupancyTrendChart metrics={metrics} loading={isMetricsLoading} />
 
-          {/* Live Zone Status Cards */}
-          <div className="rounded-2xl bg-[#1E293B]/60 border border-white/10 p-5 sm:p-6 backdrop-blur-md shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base sm:text-lg font-bold text-white tracking-tight font-display">
-                Monitored Platform Zones
+          {/* Live Zone Status Matrix */}
+          <div className="rounded-sm bg-[#14171A] border border-[#262A2E] p-4 sm:p-6 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-[#262A2E]">
+              <h3 className="text-sm sm:text-base font-semibold text-[#EDEDEC] tracking-tight">
+                Monitored Safety Zones
               </h3>
-              <span className="text-xs text-slate-400">Live Occupancy & Capacity</span>
+              <span className="text-xs font-mono text-[#9BA1A6]">
+                Live Occupancy & Capacity
+              </span>
             </div>
 
-            {(!zones || zones.length === 0) ? (
-              <div className="p-8 text-center text-slate-500 text-xs">
-                Connecting to platform telemetry stream...
+            {isZonesLoading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="status" aria-label="Loading monitored safety zones">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className="p-3.5 rounded-sm bg-[#0D0F11] border border-[#262A2E] space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Skeleton className="h-4 w-28" />
+                      <Skeleton className="h-4 w-16" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between">
+                        <Skeleton className="h-3 w-24" />
+                        <Skeleton className="h-3 w-8" />
+                      </div>
+                      <Skeleton className="h-1.5 w-full" radius="none" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : !zones || zones.length === 0 ? (
+              <div className="p-8 text-center text-[#6E7681] font-mono text-xs">
+                Awaiting zone telemetry stream...
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {zones.map((zone) => {
-                  const ratio = Math.round((zone.current_occupancy / zone.capacity) * 100);
+                  const ratio =
+                    zone.capacity > 0
+                      ? Math.round((zone.current_occupancy / zone.capacity) * 100)
+                      : 0;
                   return (
                     <div
                       key={zone.id}
-                      className="p-3.5 rounded-xl bg-slate-900/60 border border-white/5 hover:border-white/15 transition-all flex flex-col justify-between"
+                      className="p-3.5 rounded-sm bg-[#0D0F11] border border-[#262A2E] hover:border-[#6E7681] transition-colors duration-100 flex flex-col justify-between min-w-0"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold text-white">{zone.name}</span>
-                        <StatusPill status={zone.density_level} pulse={zone.density_level === "critical"} />
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="text-sm font-medium text-[#EDEDEC] truncate">
+                          {zone.name}
+                        </span>
+                        <StatusPill
+                          status={zone.density_level}
+                          pulse={zone.density_level === "critical"}
+                        />
                       </div>
 
                       <div className="mt-3">
-                        <div className="flex justify-between text-xs text-slate-400 mb-1">
-                          <span>Commuters: {zone.current_occupancy} / {zone.capacity}</span>
-                          <span className="font-mono">{ratio}%</span>
+                        <div className="flex flex-wrap justify-between gap-1 text-xs font-mono tabular-nums text-[#9BA1A6] mb-1.5">
+                          <span>
+                            Occupancy: {zone.current_occupancy} / {zone.capacity}
+                          </span>
+                          <span className="text-[#EDEDEC]">{ratio}%</span>
                         </div>
-                        <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div className="w-full h-1.5 rounded-none bg-[#1A1E23] overflow-hidden">
                           <div
-                            className={`h-full rounded-full transition-all duration-500 ${
+                            className={`h-full transition-colors duration-100 ${
                               zone.density_level === "critical"
-                                ? "bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.5)]"
+                                ? "bg-[#B91C1C]"
                                 : zone.density_level === "warning"
-                                ? "bg-amber-400"
-                                : "bg-emerald-400"
+                                ? "bg-[#B45309]"
+                                : "bg-[#15803D]"
                             }`}
                             style={{ width: `${Math.min(100, ratio)}%` }}
                           />
@@ -128,9 +230,9 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Right Column: Recent Alerts Feed matching mockup */}
-        <div className="lg:col-span-1">
-          <RecentAlertsFeed alerts={alerts} />
+        {/* Right Column: Recent Alerts Feed */}
+        <div className="lg:col-span-1 min-w-0">
+          <RecentAlertsFeed alerts={alerts} loading={isAlertsLoading} />
         </div>
       </div>
     </div>

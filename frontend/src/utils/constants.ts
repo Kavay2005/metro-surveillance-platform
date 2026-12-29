@@ -1,5 +1,6 @@
-export const APP_NAME = "Metro Safety";
-export const STATION_NAME = "Central Station Operations Console";
+export const APP_NAME = "InfernoGuard AI";
+export const STATION_NAME = "Industrial Safety & Vision Operations Console";
+export const APP_BUILD_VERSION = "v2.5";
 
 const rawApiUrl = (
   import.meta.env.VITE_API_URL ||

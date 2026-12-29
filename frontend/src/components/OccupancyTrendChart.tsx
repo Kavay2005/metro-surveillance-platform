@@ -1,4 +1,3 @@
-import React, { useState } from "react";
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -14,6 +13,9 @@ import {
 } from "chart.js";
 import { Line } from "react-chartjs-2";
 import { Metric } from "../types/metric";
+import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
+import { setSelectedChartMetric } from "../slices/metricsSlice";
+import { Skeleton } from "./Skeleton";
 
 ChartJS.register(
   CategoryScale,
@@ -27,25 +29,26 @@ ChartJS.register(
 );
 
 export interface OccupancyTrendChartProps {
+  /** Time-series metric snapshots to plot */
   metrics?: Metric[];
+  /** Renders neutral skeleton placeholders while loading */
+  loading?: boolean;
+  /** Optional utility class overrides */
   className?: string;
 }
 
-import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
-import { setSelectedChartMetric } from "../slices/metricsSlice";
-
 export function OccupancyTrendChart({
   metrics = [],
+  loading = false,
   className = "",
 }: OccupancyTrendChartProps) {
   const dispatch = useAppDispatch();
   const activeTab = useAppSelector((state) => state.metrics.selectedChartMetric);
 
-  const tabs = [
+  const tabs: Array<{ id: "alertsOverTime"; label: string }> = [
     { id: "alertsOverTime", label: "Alerts Over Time" },
   ];
 
-  // Derive timestamps and values dynamically from live metrics
   const labels: string[] = metrics.map((m) => {
     const d = new Date(m.timestamp);
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -57,25 +60,18 @@ export function OccupancyTrendChart({
     labels: labels.slice(-datasetValues.length),
     datasets: [
       {
-        label: "Alerts Over Time",
+        label: "Telemetry Occupancy",
         data: datasetValues,
         fill: true,
-        borderColor: "#3B82F6",
-        borderWidth: 2.5,
-        backgroundColor: (context) => {
-          const ctx = context.chart.ctx;
-          const gradient = ctx.createLinearGradient(0, 0, 0, 300);
-          gradient.addColorStop(0, "rgba(59, 130, 246, 0.45)");
-          gradient.addColorStop(0.5, "rgba(59, 130, 246, 0.15)");
-          gradient.addColorStop(1, "rgba(59, 130, 246, 0.0)");
-          return gradient;
-        },
-        tension: 0.45,
+        borderColor: "#D94E1F",
+        borderWidth: 2,
+        backgroundColor: "rgba(217, 78, 31, 0.14)",
+        tension: 0.25,
         pointRadius: 0,
-        pointHoverRadius: 6,
-        pointHoverBackgroundColor: "#60A5FA",
-        pointHoverBorderColor: "#FFFFFF",
-        pointHoverBorderWidth: 2,
+        pointHoverRadius: 5,
+        pointHoverBackgroundColor: "#D94E1F",
+        pointHoverBorderColor: "#EDEDEC",
+        pointHoverBorderWidth: 1.5,
       },
     ],
   };
@@ -92,10 +88,10 @@ export function OccupancyTrendChart({
         display: false,
       },
       tooltip: {
-        backgroundColor: "rgba(15, 23, 42, 0.9)",
-        titleColor: "#94A3B8",
-        bodyColor: "#FFFFFF",
-        borderColor: "rgba(255, 255, 255, 0.15)",
+        backgroundColor: "#14171A",
+        titleColor: "#9BA1A6",
+        bodyColor: "#EDEDEC",
+        borderColor: "#262A2E",
         borderWidth: 1,
         padding: 10,
         boxPadding: 4,
@@ -106,11 +102,12 @@ export function OccupancyTrendChart({
       x: {
         grid: {
           display: true,
-          color: "rgba(255, 255, 255, 0.04)",
+          color: "rgba(237, 237, 236, 0.05)",
         },
         ticks: {
-          color: "#64748B",
+          color: "#9BA1A6",
           font: {
+            family: "IBM Plex Mono",
             size: 11,
           },
           maxTicksLimit: 8,
@@ -119,11 +116,12 @@ export function OccupancyTrendChart({
       y: {
         grid: {
           display: true,
-          color: "rgba(255, 255, 255, 0.04)",
+          color: "rgba(237, 237, 236, 0.05)",
         },
         ticks: {
-          color: "#64748B",
+          color: "#9BA1A6",
           font: {
+            family: "IBM Plex Mono",
             size: 11,
           },
         },
@@ -134,25 +132,25 @@ export function OccupancyTrendChart({
 
   return (
     <div
-      className={`rounded-2xl bg-[#1E293B]/60 border border-white/10 p-5 sm:p-6 backdrop-blur-md flex flex-col justify-between shadow-xl ${className}`}
+      className={`rounded-sm bg-[#14171A] border border-[#262A2E] p-4 sm:p-6 flex flex-col justify-between min-w-0 ${className}`}
     >
       <div>
-        <h3 className="text-base sm:text-lg font-bold text-white tracking-tight font-display mb-4">
+        <h3 className="text-sm sm:text-base font-semibold text-[#EDEDEC] tracking-tight mb-3">
           Alerts Over Time
         </h3>
 
-        {/* Filter Pills matching mockup */}
-        <div className="flex flex-wrap items-center gap-2 mb-6">
+        <div className="flex flex-wrap items-center gap-2 mb-5">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
-                onClick={() => dispatch(setSelectedChartMetric(tab.id as any))}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer select-none ${
+                type="button"
+                onClick={() => dispatch(setSelectedChartMetric(tab.id))}
+                className={`px-3 py-1 rounded-sm border text-xs font-mono transition-colors duration-100 cursor-pointer select-none ${
                   isActive
-                    ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.4)]"
-                    : "bg-slate-800/60 text-slate-400 hover:text-white hover:bg-slate-700/60 border border-white/5"
+                    ? "bg-[#D94E1F] text-[#EDEDEC] border-[#D94E1F]"
+                    : "bg-[#0D0F11] text-[#9BA1A6] hover:text-[#EDEDEC] hover:bg-[#1A1E23] border-[#262A2E]"
                 }`}
               >
                 {tab.label}
@@ -162,9 +160,11 @@ export function OccupancyTrendChart({
         </div>
       </div>
 
-      <div className="w-full h-[260px] sm:h-[300px] flex items-center justify-center">
-        {metrics.length === 0 ? (
-          <div className="text-center text-slate-500 text-sm">
+      <div className="w-full h-[240px] sm:h-[280px] flex items-center justify-center">
+        {loading ? (
+          <Skeleton className="w-full h-full" label="Loading occupancy trend chart" />
+        ) : metrics.length === 0 ? (
+          <div className="text-center text-[#6E7681] font-mono text-xs">
             Waiting for live telemetry stream...
           </div>
         ) : (
