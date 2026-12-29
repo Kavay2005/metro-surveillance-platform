@@ -1,7 +1,8 @@
 import logging
-from typing import List
+from typing import List, Optional
 from fastapi import Depends
 from app.repositories.camera_repository import CameraRepository
+from app.repositories.zone_repository import ZoneRepository
 from app.dto.camera_dto import CameraDto, CameraCreateRequest, CameraUpdateRequest
 from app.common.exceptions import NotFoundException, AlreadyExistException, BadRequestException
 from app.services.stream_service import StreamService, stream_service
@@ -9,8 +10,19 @@ from app.services.stream_service import StreamService, stream_service
 logger = logging.getLogger("metro_platform.camera_service")
 
 class CameraService:
-    def __init__(self, camera_repo: CameraRepository = Depends()):
+    def __init__(
+        self,
+        camera_repo: CameraRepository = Depends(),
+        zone_repo: ZoneRepository = Depends(),
+    ):
         self.camera_repo = camera_repo
+        self.zone_repo = zone_repo
+
+    def _resolve_zone_id(self, zone_id: Optional[int], zone_name: Optional[str]) -> Optional[int]:
+        if zone_name is not None and zone_name.strip():
+            zone = self.zone_repo.get_or_create_by_name(zone_name)
+            return int(zone["id"])
+        return zone_id
 
     def get_all_cameras(self) -> List[CameraDto]:
         raw_cams = self.camera_repo.find_all()
@@ -45,11 +57,12 @@ class CameraService:
 
         raw_url = req.camera_url if req.camera_url is not None else req.rtsp_url
         validated_url = self._validate_optional_source(raw_url)
+        resolved_zone_id = self._resolve_zone_id(req.zone_id, req.zone_name) or 1
 
         raw_cam = self.camera_repo.create({
             "camera_id": req.camera_id,
             "name": req.name,
-            "zone_id": req.zone_id or 1,
+            "zone_id": resolved_zone_id,
             "camera_url": validated_url,
             "fps": req.fps,
             "status": "offline"
@@ -63,10 +76,11 @@ class CameraService:
 
         raw_url = req.camera_url if req.camera_url is not None else req.rtsp_url
         validated_url = self._validate_optional_source(raw_url)
+        resolved_zone_id = self._resolve_zone_id(req.zone_id, req.zone_name)
 
         updated = self.camera_repo.update(id, {
             "name": req.name,
-            "zone_id": req.zone_id,
+            "zone_id": resolved_zone_id,
             "camera_url": validated_url,
             "fps": req.fps,
             "status": req.status,

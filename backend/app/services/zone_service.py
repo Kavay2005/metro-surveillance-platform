@@ -2,7 +2,7 @@ import logging
 from typing import List, Optional
 from fastapi import Depends
 from app.repositories.zone_repository import ZoneRepository
-from app.dto.zone_dto import ZoneDto, ZoneCreateRequest, ZoneOccupancyUpdate
+from app.dto.zone_dto import ZoneDto, ZoneCreateRequest, ZoneUpdateRequest, ZoneOccupancyUpdate
 from app.common.exceptions import NotFoundException, AlreadyExistException
 
 logger = logging.getLogger("metro_platform.zone_service")
@@ -60,4 +60,11 @@ class ZoneService:
 
         density = req.density_level or ("critical" if req.current_occupancy >= zone["critical_threshold"] else ("warning" if req.current_occupancy >= zone["warning_threshold"] else "normal"))
         updated = self.zone_repo.update_occupancy(zone_id, req.current_occupancy, density)
+        return ZoneDto.model_validate(updated)
+
+    def update_zone(self, zone_id: int, req: ZoneUpdateRequest) -> ZoneDto:
+        zone = self.zone_repo.find_by_id(zone_id)
+        if not zone:
+            raise NotFoundException(f"Zone with id {zone_id} not found")
+        updated = self.zone_repo.update(zone_id, req.model_dump(exclude_none=True))
         return ZoneDto.model_validate(updated)

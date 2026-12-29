@@ -77,7 +77,7 @@ export function Navbar({ className = "" }: NavbarProps) {
           className={`flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
             wsConnected
               ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-              : "bg-red-500/10 text-red-400 border-red-500/30 animate-pulse"
+              : "bg-red-500/10 text-red-400 border-red-500/30"
           }`}
         >
           <span className="hidden sm:inline">

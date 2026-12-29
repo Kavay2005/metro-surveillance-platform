@@ -22,10 +22,10 @@ export function CriticalAlertBanner({ alert }: CriticalAlertBannerProps) {
   const isFall = currentAlert.alert_type === "FALL_DETECTED";
 
   return (
-    <div className="w-full mb-6 rounded-2xl bg-gradient-to-r from-red-950/80 via-red-900/60 to-red-950/80 border border-red-500/40 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-[0_0_30px_rgba(239,68,68,0.3)] animate-pulse-short backdrop-blur-md">
+    <div className="w-full mb-6 rounded-2xl bg-gradient-to-r from-red-950/80 via-red-900/60 to-red-950/80 border border-red-500/40 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-[0_0_30px_rgba(239,68,68,0.3)] backdrop-blur-md">
       <div className="flex items-center gap-3.5">
         <div className="w-10 h-10 rounded-xl bg-red-600/30 border border-red-500/60 flex items-center justify-center shrink-0 text-red-400">
-          <CustomIcon name="alert_triangle" size={22} className="animate-bounce" />
+          <CustomIcon name="alert_triangle" size={22} />
         </div>
         <div>
           <div className="flex items-center gap-2">

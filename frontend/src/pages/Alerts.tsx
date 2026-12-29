@@ -121,7 +121,7 @@ export default function Alerts() {
                       className="hover:bg-white/5 transition-colors group"
                     >
                       <td className="py-4 px-4 whitespace-nowrap">
-                        <StatusPill status={alert.severity} pulse={alert.severity === "critical"} />
+                        <StatusPill status={alert.severity} />
                       </td>
 
                       <td className="py-4 px-4">

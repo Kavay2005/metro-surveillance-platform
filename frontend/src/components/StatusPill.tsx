@@ -4,7 +4,6 @@ import { getDensityBadgeClasses } from "../utils/crowdLevel";
 export interface StatusPillProps {
   status: "normal" | "warning" | "critical" | "info" | "resolved" | string;
   label?: string;
-  pulse?: boolean;
   /** Optional leading dot indicator (default false) */
   showDot?: boolean;
   className?: string;
@@ -13,7 +12,6 @@ export interface StatusPillProps {
 export function StatusPill({
   status,
   label,
-  pulse = false,
   showDot = false,
   className = "",
 }: StatusPillProps) {
@@ -36,7 +34,7 @@ export function StatusPill({
               : status === "resolved"
               ? "bg-sky-400"
               : "bg-emerald-400"
-          } ${pulse ? "animate-pulse" : ""}`}
+          }`}
         />
       )}
       {displayLabel}

@@ -41,7 +41,7 @@ export default function Settings() {
 
   const [editingCameraId, setEditingCameraId] = useState<number | null>(null);
   const [camName, setCamName] = useState<string>("");
-  const [camZoneId, setCamZoneId] = useState<number>(1);
+  const [camZoneName, setCamZoneName] = useState<string>("");
   const [camUrl, setCamUrl] = useState<string>("");
   const [camFps, setCamFps] = useState<number>(25);
   const [camFeedback, setCamFeedback] = useState<string | null>(null);
@@ -51,15 +51,16 @@ export default function Settings() {
   const resetCameraForm = () => {
     setEditingCameraId(null);
     setCamName("");
-    setCamZoneId(zones[0]?.id || 1);
+    setCamZoneName(zones[0]?.name || "");
     setCamUrl("");
     setCamFps(25);
   };
 
   const handleEditCamera = (cam: Camera) => {
+    const matchedZone = zones.find((z: Zone) => z.id === cam.zone_id);
     setEditingCameraId(cam.id);
     setCamName(cam.name);
-    setCamZoneId(cam.zone_id || 1);
+    setCamZoneName(cam.zone_name || matchedZone?.name || "");
     setCamUrl("");
     setCamFps(cam.fps || 25);
     setCamError(null);
@@ -74,14 +75,21 @@ export default function Settings() {
       setCamError("Camera name is required.");
       return;
     }
+    const trimmedZone = camZoneName.trim();
+    const matchedZone = zones.find(
+      (z: Zone) => z.name.toLowerCase() === trimmedZone.toLowerCase()
+    );
     try {
       if (editingCameraId !== null) {
         const payload: Record<string, unknown> = {
           id: editingCameraId,
           name: camName.trim(),
-          zone_id: Number(camZoneId) || 1,
           fps: Number(camFps) || 25,
         };
+        if (trimmedZone) {
+          payload.zone_name = trimmedZone;
+          if (matchedZone) payload.zone_id = matchedZone.id;
+        }
         if (camUrl.trim()) {
           payload.camera_url = camUrl.trim();
         }
@@ -94,7 +102,8 @@ export default function Settings() {
         }
         await createCamera({
           name: camName.trim(),
-          zone_id: Number(camZoneId) || 1,
+          zone_id: matchedZone?.id || 1,
+          zone_name: trimmedZone || undefined,
           camera_url: camUrl.trim(),
           fps: Number(camFps) || 25,
         }).unwrap();
@@ -236,7 +245,7 @@ export default function Settings() {
               toggleCrowdPulse(12, true);
             }}
           >
-            {isPlayingCrowd ? "Stop Crowd Warning Pulse" : "Test Crowd Warning Pulse (587Hz)"}
+            {isPlayingCrowd ? "Stop Detection Beep" : "Test Detection Beep (587Hz)"}
           </CustomButton>
         </div>
       </div>
@@ -268,7 +277,7 @@ export default function Settings() {
             <span className="text-slate-400">WebSocket Telemetry</span>
             <div className="flex items-center justify-between mt-2">
               <span className="font-semibold text-white">/ws/live</span>
-              <StatusPill status={wsConnected ? "normal" : "critical"} label={wsConnected ? "LIVE" : "DISCONNECTED"} pulse={!wsConnected} />
+              <StatusPill status={wsConnected ? "normal" : "critical"} label={wsConnected ? "LIVE" : "DISCONNECTED"} />
             </div>
           </div>
 
@@ -325,21 +334,19 @@ export default function Settings() {
 
             <div>
               <label className="block text-slate-300 mb-1">Assigned Zone</label>
-              <select
-                value={camZoneId}
-                onChange={(e) => setCamZoneId(Number(e.target.value))}
+              <input
+                type="text"
+                list="assigned-zone-suggestions"
+                value={camZoneName}
+                onChange={(e) => setCamZoneName(e.target.value)}
+                placeholder="Type or select zone name"
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-white/10 text-white focus:outline-none focus:border-blue-500"
-              >
-                {zones.length === 0 ? (
-                  <option value={1}>Zone #1</option>
-                ) : (
-                  zones.map((z: Zone) => (
-                    <option key={z.id} value={z.id}>
-                      {z.name} (Zone #{z.id})
-                    </option>
-                  ))
-                )}
-              </select>
+              />
+              <datalist id="assigned-zone-suggestions">
+                {zones.map((z: Zone) => (
+                  <option key={z.id} value={z.name} />
+                ))}
+              </datalist>
             </div>
 
             <div className="sm:col-span-2">
@@ -390,7 +397,7 @@ export default function Settings() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold text-white font-mono">{cam.camera_id}</span>
                   <span className="text-slate-200 font-semibold">{cam.name}</span>
-                  <span className="text-slate-500 font-mono">Zone {cam.zone_id}</span>
+                  <span className="text-slate-500 font-mono">{cam.zone_name || `Zone ${cam.zone_id}`}</span>
                 </div>
                 <p className="text-[11px] font-mono text-slate-400 truncate">
                   {cam.masked_source || (cam.source_configured ? "[Encrypted Source]" : "No stream URL configured")}

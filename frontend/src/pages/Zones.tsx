@@ -18,6 +18,7 @@ import { CustomIcon } from "../components/CustomIcon";
 import { Camera } from "../types/camera";
 import { Zone } from "../types/zone";
 import { API_BASE_URL } from "../utils/constants";
+import { useAlarmSound } from "../hooks/useAlarmSound";
 import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
 import { selectZone, closeZoneDrawer } from "../slices/zoneSlice";
 
@@ -379,6 +380,26 @@ export default function Zones() {
 
   const activeTracks = telemetry?.tracks || [];
   const fallCountInTracks = activeTracks.filter((t: any) => t.status === "FALL").length;
+  const personCount = telemetry?.crowd?.person_count ?? 0;
+  const densityLevel = (telemetry?.crowd?.density_level || "LOW").toUpperCase();
+  const { playFallSiren, playCrowdPulse } = useAlarmSound();
+  const prevFallCountRef = React.useRef<number>(0);
+  const prevPersonCountRef = React.useRef<number>(0);
+
+  React.useEffect(() => {
+    if (fallCountInTracks > prevFallCountRef.current) {
+      playFallSiren(4.0);
+    } else if (
+      personCount > 0 &&
+      (prevPersonCountRef.current === 0 ||
+        densityLevel === "HIGH" ||
+        densityLevel === "CRITICAL")
+    ) {
+      playCrowdPulse(densityLevel === "CRITICAL" ? 3 : 1);
+    }
+    prevFallCountRef.current = fallCountInTracks;
+    prevPersonCountRef.current = personCount;
+  }, [fallCountInTracks, personCount, densityLevel, playFallSiren, playCrowdPulse]);
 
   return (
     <div className="space-y-6">
@@ -464,7 +485,7 @@ export default function Zones() {
 
       {/* Critical Fall Alert Banner if Active Fall Detected */}
       {fallCountInTracks > 0 && (
-        <div className="rounded-2xl bg-red-950/80 border border-red-500/50 p-4 flex items-center justify-between gap-4 animate-pulse shadow-[0_0_25px_rgba(239,68,68,0.4)]">
+        <div className="rounded-2xl bg-red-950/80 border border-red-500/50 p-4 flex items-center justify-between gap-4 shadow-[0_0_25px_rgba(239,68,68,0.4)]">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-red-600/30 text-red-400 border border-red-500">
               <CustomIcon name="alert_triangle" size={24} />
@@ -513,7 +534,7 @@ export default function Zones() {
             <>
           <div className="flex items-center justify-between mb-3 border-b border-white/10 pb-3">
             <div className="flex items-center gap-2.5">
-              <span className={`w-2.5 h-2.5 rounded-full ${!streamError ? "bg-emerald-400 animate-ping" : "bg-amber-500"}`} />
+              <span className={`w-2.5 h-2.5 rounded-full ${!streamError ? "bg-emerald-400" : "bg-amber-500"}`} />
               <h3 className="text-sm sm:text-base font-bold text-white font-display">
                 Vision Overlay Feed (MJPEG Stream)
               </h3>

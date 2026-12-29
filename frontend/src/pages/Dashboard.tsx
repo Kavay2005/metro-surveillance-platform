@@ -99,7 +99,7 @@ export default function Dashboard() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-semibold text-white">{zone.name}</span>
-                        <StatusPill status={zone.density_level} pulse={zone.density_level === "critical"} />
+                        <StatusPill status={zone.density_level} />
                       </div>
 
                       <div className="mt-3">

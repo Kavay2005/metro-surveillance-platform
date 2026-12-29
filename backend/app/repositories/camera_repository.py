@@ -7,8 +7,8 @@ from app.core.camera_crypto import encrypt_camera_source, mask_camera_source
 
 class CameraRepository:
     _SELECT_COLS = (
-        "id, camera_id, name, NULL AS camera_url, zone_id, NULL AS rtsp_url, "
-        "camera_url AS _raw_camera_url, is_streaming, fps, status, last_frame_time, created_at"
+        "c.id, c.camera_id, c.name, NULL AS camera_url, c.zone_id, z.name AS zone_name, NULL AS rtsp_url, "
+        "c.camera_url AS _raw_camera_url, c.is_streaming, c.fps, c.status, c.last_frame_time, c.created_at"
     )
 
     def __init__(self, cursor: sqlite3.Cursor = Depends(get_db)):
@@ -26,8 +26,9 @@ class CameraRepository:
     def find_all(self) -> List[Dict[str, Any]]:
         query = f"""
             SELECT {self._SELECT_COLS}
-            FROM cameras
-            ORDER BY id ASC
+            FROM cameras c
+            LEFT JOIN zones z ON c.zone_id = z.id
+            ORDER BY c.id ASC
         """
         self.cursor.execute(query)
         return [self._sanitize_row(r) for r in self.cursor.fetchall()]
@@ -35,8 +36,9 @@ class CameraRepository:
     def find_by_id(self, id: int) -> Optional[Dict[str, Any]]:
         query = f"""
             SELECT {self._SELECT_COLS}
-            FROM cameras
-            WHERE id = ?
+            FROM cameras c
+            LEFT JOIN zones z ON c.zone_id = z.id
+            WHERE c.id = ?
         """
         self.cursor.execute(query, (id,))
         return self._sanitize_row(self.cursor.fetchone())
@@ -44,8 +46,9 @@ class CameraRepository:
     def find_by_camera_id(self, camera_id: str) -> Optional[Dict[str, Any]]:
         query = f"""
             SELECT {self._SELECT_COLS}
-            FROM cameras
-            WHERE camera_id = ?
+            FROM cameras c
+            LEFT JOIN zones z ON c.zone_id = z.id
+            WHERE c.camera_id = ?
         """
         self.cursor.execute(query, (camera_id,))
         return self._sanitize_row(self.cursor.fetchone())
@@ -53,9 +56,10 @@ class CameraRepository:
     def find_by_zone_id(self, zone_id: int) -> List[Dict[str, Any]]:
         query = f"""
             SELECT {self._SELECT_COLS}
-            FROM cameras
-            WHERE zone_id = ?
-            ORDER BY id ASC
+            FROM cameras c
+            LEFT JOIN zones z ON c.zone_id = z.id
+            WHERE c.zone_id = ?
+            ORDER BY c.id ASC
         """
         self.cursor.execute(query, (zone_id,))
         return [self._sanitize_row(r) for r in self.cursor.fetchall()]
