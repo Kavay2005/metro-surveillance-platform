@@ -1,5 +1,6 @@
 import base64
 import os
+from urllib.parse import urlsplit, urlunsplit
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -53,3 +54,25 @@ def decrypt_camera_source(stored_value: str) -> str:
         return AESGCM(_encryption_key()).decrypt(nonce, ciphertext, _AAD).decode("utf-8")
     except Exception as exc:
         raise RuntimeError("Stored camera source cannot be decrypted. Check the Render encryption key.") from exc
+
+
+def mask_camera_source(stored_value: str) -> str:
+    """Returns a display-safe camera source with any embedded username/password masked."""
+    try:
+        plain = decrypt_camera_source(stored_value)
+    except Exception:
+        return "[encrypted source]"
+    if not plain:
+        return ""
+    if plain.isdigit():
+        return f"Local Webcam ({plain})"
+    parsed = urlsplit(plain)
+    if not parsed.scheme or not parsed.hostname:
+        return plain
+    host_port = parsed.hostname
+    if ":" in host_port and not host_port.startswith("["):
+        host_port = f"[{host_port}]"
+    if parsed.port is not None:
+        host_port = f"{host_port}:{parsed.port}"
+    netloc = f"***:***@{host_port}" if parsed.username is not None else host_port
+    return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, ""))

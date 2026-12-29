@@ -1,9 +1,13 @@
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { useGetZonesQuery, useUpdateZoneThresholdsMutation } from "../api/zoneApi";
 import { useGetCamerasQuery } from "../api/cameraApi";
 import {
   useStartStreamMutation,
+  useStopStreamMutation,
+  useStartAllStreamsMutation,
+  useStopAllStreamsMutation,
   useCreateFeedTicketMutation,
   useGetLiveTelemetryQuery,
 } from "../api/streamApi";
@@ -12,6 +16,7 @@ import { CustomButton } from "../components/CustomButton";
 import { CustomIcon } from "../components/CustomIcon";
 import { Skeleton } from "../components/Skeleton";
 import { StatusPill } from "../components/StatusPill";
+import { Camera } from "../types/camera";
 import { Zone } from "../types/zone";
 import { API_BASE_URL } from "../utils/constants";
 import { useAppDispatch, useAppSelector } from "../hooks/storeHooks";
@@ -159,6 +164,184 @@ function ZoneThresholdModal({ zone, isSaving, onSave, onClose }: ZoneThresholdMo
   );
 }
 
+interface CameraFeedTileProps {
+  camera: Camera;
+  isSelected: boolean;
+  onSelect: (cameraId: number) => void;
+}
+
+function CameraFeedTile({ camera, isSelected, onSelect }: CameraFeedTileProps) {
+  const [ticketState, setTicketState] = useState<{ cameraId: number; ticket: string } | null>(null);
+  const [streamError, setStreamError] = useState<boolean>(true);
+  const [tileTs, setTileTs] = useState<number>(() => Date.now());
+  const [tileFeedback, setTileFeedback] = useState<string | null>(null);
+  const ticketRef = React.useRef<string | null>(null);
+
+  const [startStream, { isLoading: isStarting }] = useStartStreamMutation();
+  const [stopStream, { isLoading: isStopping }] = useStopStreamMutation();
+  const [createFeedTicket] = useCreateFeedTicketMutation();
+
+  const isStreaming = Boolean(camera.is_streaming);
+  const activeTileTicket =
+    isStreaming && ticketState?.cameraId === camera.id ? ticketState.ticket : null;
+  const showStreamError = !isStreaming || streamError;
+
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!isStreaming) {
+      ticketRef.current = null;
+      return;
+    }
+    if (ticketRef.current) {
+      return;
+    }
+    createFeedTicket({ cameraId: camera.id })
+      .unwrap()
+      .then((res: FeedTicketResponse) => {
+        if (!cancelled && res?.ticket) {
+          ticketRef.current = res.ticket;
+          setTicketState({ cameraId: camera.id, ticket: res.ticket });
+          setTileTs(Date.now());
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStreamError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [camera.id, isStreaming, createFeedTicket]);
+
+  const handleConnectSaved = async () => {
+    setTileFeedback(null);
+    try {
+      await startStream({ cameraId: camera.id }).unwrap();
+      const res = (await createFeedTicket({ cameraId: camera.id }).unwrap()) as FeedTicketResponse;
+      ticketRef.current = res.ticket;
+      setTicketState({ cameraId: camera.id, ticket: res.ticket });
+      setStreamError(true);
+      setTileTs(Date.now());
+      onSelect(camera.id);
+    } catch (err: unknown) {
+      const apiErr = err as ApiErrorShape;
+      setTileFeedback(apiErr?.data?.detail || "Unable to connect saved source.");
+    }
+  };
+
+  const handleStop = async () => {
+    setTileFeedback(null);
+    try {
+      await stopStream(camera.id).unwrap();
+      ticketRef.current = null;
+      setTicketState(null);
+      setStreamError(true);
+    } catch (err: unknown) {
+      const apiErr = err as ApiErrorShape;
+      setTileFeedback(apiErr?.data?.detail || "Failed to stop camera.");
+    }
+  };
+
+  const handleRetryTicket = async () => {
+    setTileFeedback(null);
+    try {
+      const res = (await createFeedTicket({ cameraId: camera.id }).unwrap()) as FeedTicketResponse;
+      ticketRef.current = res.ticket;
+      setTicketState({ cameraId: camera.id, ticket: res.ticket });
+      setStreamError(true);
+      setTileTs(Date.now());
+    } catch (err: unknown) {
+      const apiErr = err as ApiErrorShape;
+      setTileFeedback(apiErr?.data?.detail || "Camera is not streaming.");
+    }
+  };
+
+  return (
+    <div
+      className={`rounded-sm bg-[#0D0F11] border p-3 space-y-2.5 min-w-0 transition-colors duration-100 ${
+        isSelected ? "border-[#D94E1F]" : "border-[#262A2E]"
+      }`}
+    >
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
+        <button
+          type="button"
+          onClick={() => onSelect(camera.id)}
+          className="text-left min-w-0 cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-2 h-2 rounded-none shrink-0 ${
+                !showStreamError ? "bg-[#15803D]" : "bg-[#B45309]"
+              }`}
+            />
+            <span className="text-xs font-semibold text-[#EDEDEC] truncate">
+              {camera.name}
+            </span>
+            <span className="text-[10px] font-mono tabular-nums text-[#9BA1A6] shrink-0">
+              #{camera.id}
+            </span>
+          </div>
+          <p className="text-[10px] font-mono text-[#6E7681] truncate mt-0.5">
+            {camera.masked_source || "No URL in Settings"}
+          </p>
+        </button>
+
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {isStreaming ? (
+            <>
+              <CustomButton variant="secondary" size="sm" onClick={handleRetryTicket}>
+                Retry
+              </CustomButton>
+              <CustomButton
+                variant="danger"
+                size="sm"
+                loading={isStopping}
+                onClick={handleStop}
+              >
+                Stop
+              </CustomButton>
+            </>
+          ) : (
+            <CustomButton
+              variant="primary"
+              size="sm"
+              loading={isStarting}
+              onClick={handleConnectSaved}
+            >
+              Connect
+            </CustomButton>
+          )}
+        </div>
+      </div>
+
+      <div className="w-full aspect-video rounded-sm bg-[#0A0C0E] border border-[#262A2E] relative overflow-hidden flex items-center justify-center">
+        {activeTileTicket && (
+          <img
+            src={`${API_BASE_URL}/streams/${camera.id}/feed?ticket=${encodeURIComponent(activeTileTicket)}&t=${tileTs}`}
+            alt={`Live feed ${camera.name}`}
+            className={`w-full h-full object-contain ${
+              showStreamError ? "opacity-0 absolute inset-0" : "opacity-100"
+            }`}
+            onLoad={() => setStreamError(false)}
+            onError={() => setStreamError(true)}
+          />
+        )}
+        {showStreamError && (
+          <div className="relative z-10 text-center p-3 text-[#9BA1A6]">
+            <CustomIcon name="video" size={26} className="mx-auto mb-1.5 text-[#6E7681]" />
+            <p className="text-[11px] font-mono tabular-nums">
+              {isStreaming ? "Loading live frames..." : "Camera Offline"}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {tileFeedback && (
+        <p className="text-[11px] font-mono text-[#FCA5A5] break-words">{tileFeedback}</p>
+      )}
+    </div>
+  );
+}
+
 export default function Zones() {
   const dispatch = useAppDispatch();
   const {
@@ -186,7 +369,11 @@ export default function Zones() {
   const [cameraUrlInput, setCameraUrlInput] = useState<string>("");
   const [streamFeedback, setStreamFeedback] = useState<string | null>(null);
   const [startStream, { isLoading: isStartingStream }] = useStartStreamMutation();
+  const [startAllStreams, { isLoading: isStartingAll }] = useStartAllStreamsMutation();
+  const [stopAllStreams, { isLoading: isStoppingAll }] = useStopAllStreamsMutation();
   const [createFeedTicket] = useCreateFeedTicketMutation();
+  const [viewMode, setViewMode] = useState<"grid" | "single">("grid");
+  const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
 
   // 5-Second Real-Time Polling Queries
   const {
@@ -311,6 +498,39 @@ export default function Zones() {
     }
   };
 
+  const handleStartAll = async () => {
+    setBatchFeedback(null);
+    try {
+      const res = (await startAllStreams(undefined).unwrap()) as {
+        started?: number[];
+        failed?: Array<{ camera_id: number }>;
+      };
+      const startedCount = res?.started?.length || 0;
+      const failedCount = res?.failed?.length || 0;
+      setBatchFeedback(
+        failedCount > 0
+          ? `Started ${startedCount}, ${failedCount} failed (check Settings URLs).`
+          : `Started ${startedCount} configured camera(s).`
+      );
+      refetchTelemetry();
+    } catch (err: unknown) {
+      const apiErr = err as ApiErrorShape;
+      setBatchFeedback(apiErr?.data?.detail || "Batch start failed.");
+    }
+  };
+
+  const handleStopAll = async () => {
+    setBatchFeedback(null);
+    try {
+      await stopAllStreams(undefined).unwrap();
+      setBatchFeedback("Stopped all active streams.");
+      refetchTelemetry();
+    } catch (err: unknown) {
+      const apiErr = err as ApiErrorShape;
+      setBatchFeedback(apiErr?.data?.detail || "Failed to stop streams.");
+    }
+  };
+
   const activeTicket =
     feedTicket && feedTicket.cameraId === activeCameraId ? feedTicket.ticket : null;
   const activeTracks: TrackTelemetry[] = telemetry?.tracks || [];
@@ -336,11 +556,56 @@ export default function Zones() {
           <h1 className="text-xl sm:text-2xl font-semibold text-[#EDEDEC] tracking-tight">
             24/7 Optical Stream Ingestion
           </h1>
+          <p className="text-xs text-[#9BA1A6] mt-1">
+            Manage camera IPs/RTSP URLs in{" "}
+            <Link to="/settings" className="text-[#D94E1F] hover:underline font-mono">
+              Settings
+            </Link>{" "}
+            and monitor single or multi-camera feeds below.
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto min-w-0">
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
-            <span className="text-xs text-[#9BA1A6] font-mono shrink-0">Active Feed:</span>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
+          <div className="inline-flex rounded-sm bg-[#14171A] border border-[#262A2E] p-0.5 text-xs font-mono">
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={`px-2.5 py-1 rounded-sm transition-colors duration-100 cursor-pointer ${
+                viewMode === "grid" ? "bg-[#D94E1F] text-[#EDEDEC]" : "text-[#9BA1A6] hover:text-[#EDEDEC]"
+              }`}
+            >
+              All Feeds ({cameras.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("single")}
+              className={`px-2.5 py-1 rounded-sm transition-colors duration-100 cursor-pointer ${
+                viewMode === "single" ? "bg-[#D94E1F] text-[#EDEDEC]" : "text-[#9BA1A6] hover:text-[#EDEDEC]"
+              }`}
+            >
+              Single Focus
+            </button>
+          </div>
+
+          <CustomButton
+            variant="primary"
+            size="sm"
+            loading={isStartingAll}
+            onClick={handleStartAll}
+          >
+            Connect All
+          </CustomButton>
+          <CustomButton
+            variant="outline"
+            size="sm"
+            loading={isStoppingAll}
+            onClick={handleStopAll}
+          >
+            Stop All
+          </CustomButton>
+
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-xs text-[#9BA1A6] font-mono shrink-0">Inspect:</span>
             <select
               value={activeCameraId}
               onChange={(e) => {
@@ -363,15 +628,14 @@ export default function Zones() {
               ))}
             </select>
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-xs text-[#9BA1A6] font-mono">Sync:</span>
-            <span className="px-2 py-0.5 rounded-sm bg-[#0F52BA]/15 text-[#93C5FD] text-xs font-mono tabular-nums font-medium border border-[#0F52BA]">
-              5000ms
-            </span>
-          </div>
         </div>
       </div>
+
+      {batchFeedback && (
+        <div className="px-3 py-2 rounded-sm bg-[#14171A] border border-[#262A2E] text-xs font-mono text-[#EDEDEC]">
+          {batchFeedback}
+        </div>
+      )}
 
       {/* API Error Banner */}
       {hasApiError && (
@@ -423,8 +687,31 @@ export default function Zones() {
 
       {/* Asymmetric 8/4 Grid: Live Video Feed & Active Telemetry Matrix */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left 8 Cols: Annotated Live MJPEG Video Stream */}
+        {/* Left 8 Cols: Multi-Camera Grid or Single Camera MJPEG Stream */}
         <div className="lg:col-span-8 rounded-sm bg-[#14171A] border border-[#262A2E] p-4 sm:p-5 flex flex-col justify-between min-w-0">
+          {viewMode === "grid" ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#262A2E] pb-3">
+                <h3 className="text-sm sm:text-base font-semibold text-[#EDEDEC]">
+                  Multi-Camera Vision Wall ({cameras.length} Registered)
+                </h3>
+                <Link to="/settings" className="text-xs font-mono text-[#D94E1F] hover:underline">
+                  Manage Camera IPs →
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {cameras.map((cam: Camera) => (
+                  <CameraFeedTile
+                    key={cam.id}
+                    camera={cam}
+                    isSelected={cam.id === activeCameraId}
+                    onSelect={(id) => setActiveCameraId(id)}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 border-b border-[#262A2E] pb-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <span
@@ -546,6 +833,8 @@ export default function Zones() {
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
 
         {/* Right 4 Cols: Live Snapshot & Fall Tracks Table */}

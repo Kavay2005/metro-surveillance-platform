@@ -17,6 +17,18 @@ class StartStreamRequest(BaseModel):
     camera_url: Optional[str] = None
 
 
+@router.post("/start-all", status_code=status.HTTP_200_OK)
+def start_all_camera_streams(_current_user=Depends(get_current_user)):
+    result = stream_service.start_all_streams()
+    return {"success": True, **result}
+
+
+@router.post("/stop-all", status_code=status.HTTP_200_OK)
+def stop_all_camera_streams(_current_user=Depends(get_current_user)):
+    stream_service.stop_all_streams()
+    return {"success": True, "message": "All active camera streams stopped."}
+
+
 @router.post("/{camera_id}/start", status_code=status.HTTP_200_OK)
 def start_camera_stream(
     camera_id: int,

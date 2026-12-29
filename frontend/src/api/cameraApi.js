@@ -10,7 +10,36 @@ export const cameraApi = baseApi.injectEndpoints({
       query: (id) => `/cameras/${id}`,
       providesTags: (result, error, id) => [{ type: 'Camera', id }],
     }),
+    createCamera: builder.mutation({
+      query: (body) => ({
+        url: '/cameras',
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: ['Camera'],
+    }),
+    updateCamera: builder.mutation({
+      query: ({ id, ...body }) => ({
+        url: `/cameras/${id}`,
+        method: 'PUT',
+        body,
+      }),
+      invalidatesTags: ['Camera'],
+    }),
+    deleteCamera: builder.mutation({
+      query: (id) => ({
+        url: `/cameras/${id}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['Camera'],
+    }),
   }),
 });
 
-export const { useGetCamerasQuery, useGetCameraByIdQuery } = cameraApi;
+export const {
+  useGetCamerasQuery,
+  useGetCameraByIdQuery,
+  useCreateCameraMutation,
+  useUpdateCameraMutation,
+  useDeleteCameraMutation,
+} = cameraApi;

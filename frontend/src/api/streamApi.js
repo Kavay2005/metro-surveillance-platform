@@ -20,6 +20,14 @@ export const streamApi = baseApi.injectEndpoints({
         { type: 'Camera', id: 'LIST' },
       ],
     }),
+    startAllStreams: builder.mutation({
+      query: () => ({ url: '/streams/start-all', method: 'POST' }),
+      invalidatesTags: ['Camera'],
+    }),
+    stopAllStreams: builder.mutation({
+      query: () => ({ url: '/streams/stop-all', method: 'POST' }),
+      invalidatesTags: ['Camera'],
+    }),
     createFeedTicket: builder.mutation({
       query: ({ cameraId }) => ({
         url: `/streams/${cameraId}/feed-ticket`,
@@ -40,6 +48,8 @@ export const streamApi = baseApi.injectEndpoints({
 export const {
   useStartStreamMutation,
   useStopStreamMutation,
+  useStartAllStreamsMutation,
+  useStopAllStreamsMutation,
   useCreateFeedTicketMutation,
   useGetLiveTelemetryQuery,
   useGetTelemetryHistoryQuery,
